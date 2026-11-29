@@ -62,6 +62,7 @@ class Rede:
                  raio_pe_km: float = RAIO_PE_KM):
         stops, st, trips, routes = (dados[k] for k in ("stops", "stop_times", "trips", "routes"))
 
+        self.stops_df = stops
         # Paragens: id -> (nome, lat, lon)
         self.paragens = {
             r.stop_id: (r.stop_name, r.stop_lat, r.stop_lon) for r in stops.itertuples()
@@ -169,6 +170,10 @@ class Rede:
     def nome(self, paragem: str) -> str:
         return self.paragens[paragem][0]
 
+    def hora_partida(self, trip_id: str, paragem: str, t: float) -> float:
+        """Hora a que a viagem parte de `paragem`, na primeira passagem depois de t."""
+        return next(dep for p, _, dep in self.percurso[trip_id] if p == paragem and dep >= t)
+
     # ------------------------------------------------------------------
     def resumo(self) -> None:
         n_pe = sum(len(v) for v in self.vizinhos_pe.values()) // 2
@@ -178,6 +183,12 @@ class Rede:
         print(f"Troços de autocarro: {n_bus}")
         print(f"Ligações a pé:       {n_pe}")
         print(f"v_max:               {self.v_max_kmh:.1f} km/h")
+
+
+def paragens_perto(rede: Rede, lat: float, lon: float, raio_km: float = 0.25) -> list[str]:
+    """Paragens da rede a menos de raio_km de um ponto (ex.: as paragens da UCP)."""
+    return [p for p, (_, la, lo) in rede.paragens.items()
+            if haversine_km(lat, lon, la, lo) <= raio_km]
 
 
 # ----------------------------------------------------------------------

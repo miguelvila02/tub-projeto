@@ -53,33 +53,52 @@ def carregar_gtfs(pasta: Path = PASTA_GTFS) -> dict[str, pd.DataFrame]:
         # Algumas paragens intermédias podem não ter hora (interpoladas)
         st["chegada"] = st["chegada"].fillna(st["partida"])
         st["partida"] = st["partida"].fillna(st["chegada"])
-        tabelas["stop_times"], removidas = limpar_viagens(st)
+        tabelas["stop_times"], removidas = limpar_viagens(st, tabelas.get("stops"))
         if removidas:
             print(f"Aviso: {len(removidas)} viagem(ns) com horários impossíveis removida(s): "
                   f"{', '.join(removidas[:10])}")
     return tabelas
 
 
-def limpar_viagens(st: pd.DataFrame, duracao_max: float = 180,
-                   salto_max: float = 60) -> tuple[pd.DataFrame, list[str]]:
+def limpar_viagens(st: pd.DataFrame, stops: pd.DataFrame | None = None,
+                   duracao_max: float = 180, salto_max: float = 60,
+                   velocidade_max_kmh: float = 90) -> tuple[pd.DataFrame, list[str]]:
     """Remove viagens com horários impossíveis.
 
-    Uma viagem é considerada inválida se durar mais de `duracao_max` minutos,
-    se tiver um troço entre paragens consecutivas com mais de `salto_max`
-    minutos, ou se o tempo andar para trás. (No GTFS dos TUB de nov/2026,
-    por exemplo, a viagem 58_211 dura 23 h.)
+    Uma viagem é considerada inválida se:
+      - durar mais de `duracao_max` minutos;
+      - tiver um troço entre paragens consecutivas com mais de `salto_max` minutos;
+      - o tempo andar para trás;
+      - (se houver coordenadas) tiver um troço mais rápido do que
+        `velocidade_max_kmh`, o que é fisicamente impossível num autocarro urbano.
+    No GTFS dos TUB de nov/2026, por exemplo, a viagem 58_211 dura 23 h e a
+    501_18 faz 2,9 km em 65 s.
     """
     st = st.sort_values(["trip_id", "stop_sequence"])
-    dif = st.groupby("trip_id")["chegada"].diff()
-    por_viagem = st.assign(dif=dif).groupby("trip_id").agg(
+    g = st.groupby("trip_id")
+    st = st.assign(dif=g["chegada"].diff())
+    por_viagem = st.groupby("trip_id").agg(
         ini=("partida", "min"), fim=("chegada", "max"),
         salto=("dif", "max"), recua=("dif", "min"))
-    invalidas = por_viagem[
+    invalidas = set(por_viagem[
         (por_viagem["fim"] - por_viagem["ini"] > duracao_max)
         | (por_viagem["salto"] > salto_max)
         | (por_viagem["recua"] < 0)
-    ].index.tolist()
-    return st[~st["trip_id"].isin(invalidas)], invalidas
+    ].index)
+
+    if stops is not None:
+        coords = stops.set_index("stop_id")[["stop_lat", "stop_lon"]]
+        c = st[["trip_id", "stop_id", "partida", "chegada"]].join(coords, on="stop_id")
+        ant = c.groupby("trip_id").shift(1)
+        dt = c["chegada"] - ant["partida"]
+        km = [haversine_km(a, b, x, y) if pd.notna(a) and pd.notna(x) else float("nan")
+              for a, b, x, y in zip(ant["stop_lat"], ant["stop_lon"], c["stop_lat"], c["stop_lon"])]
+        v = pd.Series(km, index=c.index) / (dt / 60)
+        rapidas = c.loc[(dt > 0) & (v > velocidade_max_kmh), "trip_id"]
+        invalidas |= set(rapidas)
+
+    invalidas = sorted(invalidas)
+    return st.drop(columns="dif")[~st["trip_id"].isin(invalidas)], invalidas
 
 
 # ---------------------------------------------------------------------------
@@ -184,7 +203,7 @@ def filtrar(
 
 def procurar_paragem(stops: pd.DataFrame, texto: str) -> pd.DataFrame:
     """Paragens cujo nome contém o texto (sem distinguir maiúsculas)."""
-    return stops[stops["stop_name"].str.contains(texto, case=False, na=False)]
+    return stops[stops["stop_name"].str.contains(texto, case=False, na=False, regex=False)]
 
 
 # ---------------------------------------------------------------------------

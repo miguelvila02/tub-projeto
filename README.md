@@ -19,7 +19,9 @@ tub-projeto/
 │   ├── recolha_rt.py # recolha periódica do feed GTFS-Realtime
 │   ├── meteo.py     # precipitação e temperatura horárias (Open-Meteo)
 │   ├── ver_pb.py    # ver o conteúdo de um .pb.gz em tabela
-│   ├── procura.py   # formulação do problema + algoritmos de procura
+│   ├── processar_rt.py # .pb.gz -> passagens com hora real e atraso
+│   ├── procura.py   # formulação (Problem do aima) e algoritmos de procura
+│   ├── experiencias_procura.py # comparação dos algoritmos (Fase 4)
 │   ├── markov.py    # cadeia de Markov dos atrasos
 │   └── simulacao.py # Monte Carlo
 ├── notebooks/       # exploração e gráficos
@@ -46,6 +48,9 @@ conda env update -f environment.yml --prune
 ```
 
 (Alternativa sem conda: `pip install -r requirements.txt`.)
+
+O aima-python está organizado como pacote: os scripts acrescentam
+`lib/aima-python` ao `sys.path` e importam com `from aima.search import ...`.
 
 ## Dados
 
@@ -136,10 +141,11 @@ Anotar 2 a 4 paragens por viagem e usar o mesmo `id_viagem` em todas as linhas d
 ## Fases
 
 - [x] Fase 0 — Proposta
-- [ ] Fase 1 — Preparar o ambiente
-- [ ] Fase 2 — Recolha de atrasos (em paralelo)
-- [ ] Fase 3 — Dados GTFS e grafo
-- [ ] Fase 4 — Procura determinística
-- [ ] Fase 5 — Modelo de Markov
+- [x] Fase 1 — Preparar o ambiente
+- [x] Fase 2 — Recolha de atrasos (automática, em curso)
+- [x] Fase 3 — Dados GTFS e grafo
+- [x] Fase 4 — Procura determinística
+- [ ] Fase 4b — Processar o tempo real (`processar_rt.py` feito)
+- [ ] Fase 5 — Previsão (médias móveis, AR) e modelo de Markov
 - [ ] Fase 6 — Procura + Markov
 - [ ] Fase 7 — Relatório e apresentação
