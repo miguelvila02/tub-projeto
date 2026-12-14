@@ -1,0 +1,916 @@
+% =====================================================================
+%  Inteligência Artificial — Chegar a horas em Braga
+%  Relatório final do projeto
+%  As figuras são geradas pelos notebooks em ../figuras/
+% =====================================================================
+\documentclass[11pt,a4paper]{article}
+
+% ---------- Língua e codificação ----------
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[portuguese]{babel}
+\usepackage{lmodern}
+
+% ---------- Página ----------
+\usepackage[a4paper,margin=2.4cm]{geometry}
+\usepackage{setspace}
+\setstretch{1.12}
+\setlength{\parskip}{0.45em}
+\setlength{\parindent}{0pt}
+
+% ---------- Matemática, tabelas, figuras ----------
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{longtable}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\setlist{itemsep=0.15em, topsep=0.3em}
+\graphicspath{{../figuras/}{figuras/}}
+
+% ---------- Ligações (sempre por último) ----------
+\usepackage[hidelinks]{hyperref}
+
+% ---------- Atalhos ----------
+\newcommand{\AStar}{A$^{*}$}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcolumntype{P}[1]{>{\raggedright\arraybackslash}p{#1}}
+\definecolor{azul}{HTML}{1757AC}
+\newcommand{\destaque}[1]{\textcolor{azul}{\textbf{#1}}}
+\newcommand{\caixa}[1]{\par\noindent\fbox{\parbox{\dimexpr\linewidth-2\fboxsep-2\fboxrule}{#1}}\par}
+
+% =====================================================================
+\begin{document}
+
+% ---------------------------------------------------------------------
+%  CAPA
+% ---------------------------------------------------------------------
+\hypersetup{pageanchor=false}
+\begin{titlepage}
+  \centering
+  \vspace*{\fill}
+  {\LARGE\bfseries Inteligência Artificial: Trânsito em Braga\par}
+  \vspace{1.2em}
+  {\large Relatório de Projeto\par}
+  \vspace{0.8em}
+  {\large\itshape Chegar a horas em Braga: procura informada, cadeias de Markov\\
+  e simulação de Monte Carlo na rede dos TUB\par}
+  \vspace*{\fill}\vspace*{\fill}
+  {\large\bfseries Luís Miguel da Silva Vila\par}
+  \vspace{0.3em}
+  {\small N.º 251925006\par}
+  \vspace{0.6em}
+  {\small Licenciatura em Ciência de Dados Aplicada\\
+          Universidade Católica Portuguesa --- Braga\\[0.3em]
+          Unidade curricular de Inteligência Artificial --- Prof.\ Armindo Lobo\\[0.3em]
+          Dezembro de 2026\par}
+  \vspace{2cm}
+\end{titlepage}
+\hypersetup{pageanchor=true}
+
+% ---------------------------------------------------------------------
+%  SUMÁRIO EXECUTIVO
+% ---------------------------------------------------------------------
+\section*{Sumário executivo}
+\addcontentsline{toc}{section}{Sumário executivo}
+
+Este projeto pergunta \emph{a que horas é preciso sair, e por onde, para chegar a horas com uma
+probabilidade elevada} na rede dos Transportes Urbanos de Braga (TUB). Para responder,
+recolheram-se automaticamente os dados de tempo real dos TUB durante 19 dias (25/11 a 13/12/2026;
+276\,095 passagens de autocarros por paragens, 65 linhas) e combinaram-se três técnicas de
+Inteligência Artificial: procura informada (\AStar), cadeias de Markov e simulação de Monte Carlo.
+
+\begin{itemize}
+  \item \textbf{O horário é otimista.} Em 487 planos de viagem gerados pelo \AStar{} e repetidos com os
+        atrasos reais dos dias de teste, o horário prometia chegar a tempo em 85\,\% dos casos; na
+        realidade chegou-se a horas em \destaque{64\,\%}. Quando o horário dizia ``chega a tempo'',
+        acertou só em 73\,\% das vezes. Os planos com transbordo foram os piores (50\,\% a horas).
+  \item \textbf{A simulação acerta.} A combinação \AStar{} + cadeia de Markov + Monte Carlo deu
+        probabilidades bem calibradas: Brier score de \destaque{0,097} contra 0,217 do horário e
+        0,109 de repetir o que aconteceu nos dias anteriores.
+  \item \textbf{Os atrasos têm hora marcada.} Nos dias úteis o atraso mediano passa de cerca de
+        $+3$\,min de manhã para \destaque{$+15$\,min entre as 17h30 e as 18h30}; aos fins de semana e
+        feriados a rede anda a horas. O padrão repete-se todos os dias (força da sazonalidade diária
+        de 0,93 na decomposição STL).
+  \item \textbf{O atraso nasce em poucos troços e não recupera.} Dos 454 troços entre paragens
+        consecutivas com dados suficientes, 265 têm \emph{folga} no horário e só 75 são
+        \emph{sistematicamente subestimados}, concentrados no centro (Central, Conde Agrolongo,
+        31 de Janeiro, Senhora-a-Branca). Uma vez em atraso grave, um autocarro na ponta da tarde
+        precisaria, em média, de 158 paragens para voltar a estar a horas --- mais do que uma viagem inteira.
+  \item \textbf{Previsões úteis com pouca informação.} Prever o tempo de percurso de um troço com a
+        média dos dias anteriores reduz o erro do horário para cerca de um terço (2,0 contra 6,3\,min).
+\end{itemize}
+
+O relatório termina com \textbf{sugestões de apoio à decisão para os TUB} (Secção~\ref{sec:decisao}),
+os \textbf{casos que merecem mais atenção} (Secção~\ref{sec:casos}) e uma síntese da
+\textbf{informação de valor} que o projeto produz e de como pode ser usada (Secção~\ref{sec:valor}).
+
+\newpage
+\tableofcontents
+\newpage
+
+% =====================================================================
+\section{Introdução}
+\label{sec:intro}
+% =====================================================================
+
+\subsection{O problema}
+
+Os TUB publicam os horários de toda a rede em formato GTFS, e são esses dados que o Google Maps ou o
+Moovit usam para sugerir rotas. Estas aplicações calculam a rota mais rápida assumindo que os
+autocarros passam à hora certa. Isto falha sobretudo em viagens com transbordo: se o primeiro
+autocarro chegar uns minutos atrasado, perde-se o segundo, e uma rota que no papel é a mais rápida
+pode ser das menos fiáveis.
+
+\begin{quote}
+\itshape A que horas devo sair, e por que rota, para chegar ao destino antes de uma hora limite com
+uma probabilidade elevada (por exemplo, 90\,\% ou 95\,\%)?
+\end{quote}
+
+\subsection{Objetivos}
+
+\begin{enumerate}
+  \item Encontrar a rota mais rápida segundo o horário, formulando a rede como um problema de procura,
+        e comparar custo uniforme, \AStar{} e variantes (procura informada).
+  \item Medir os atrasos reais a partir do feed de tempo real e caracterizar onde e quando o horário
+        falha (análise de desvios e séries temporais).
+  \item Modelar a propagação dos atrasos com uma cadeia de Markov e validá-la.
+  \item Estimar a probabilidade de chegar a horas com simulação de Monte Carlo e validá-la com os
+        atrasos reais.
+  \item Traduzir os resultados em informação útil para os TUB (apoio à decisão).
+\end{enumerate}
+
+\subsection{Ligação à matéria}
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\textwidth}{@{}l L@{}}
+\toprule
+\textbf{Tema da UC} & \textbf{Onde aparece} \\
+\midrule
+Agentes e ambientes (PEAS) & Formulação do planeador; o ambiente passa de determinístico a estocástico (Secção~\ref{sec:peas}) \\
+Formulação de problemas & Estado (paragem, hora), ações autocarro/a pé, custo em minutos (Secção~\ref{sec:procura}) \\
+Procura não informada e informada & Custo uniforme, \AStar, \AStar{} pesado, gulosa, feixe; heurística admissível e consistente; $b^*$ \\
+Cadeias de Markov & Estados de atraso, estimação de $P$, $P^n$, distribuição estacionária, tempos de primeira passagem, teste de ordem (Secção~\ref{sec:markov}) \\
+Raciocínio sob incerteza & Simulação de Monte Carlo, probabilidades calibradas (Secção~\ref{sec:mc}) \\
+Decisões sequenciais (MDP) & Planeamento da extensão (Secção~\ref{sec:futuro}) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% =====================================================================
+\section{Descrição PEAS e propriedades do ambiente}
+\label{sec:peas}
+% =====================================================================
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\textwidth}{@{}l L@{}}
+\toprule
+\textbf{Componente} & \textbf{Descrição} \\
+\midrule
+Desempenho (P) & Probabilidade de chegar antes da hora limite, tempo de viagem, número de transbordos, distância a pé. \\
+Ambiente (E) & Rede dos TUB (paragens, linhas, horários), ligações a pé entre paragens, atrasos, hora do dia e tipo de dia. \\
+Atuadores (A) & Apanhar a linha $X$ na paragem $Y$ e sair em $Z$; andar a pé até outra paragem; esperar. \\
+Sensores (S) & GTFS (horário), GTFS-Realtime (previsões e posições), hora e posição atuais. \\
+\bottomrule
+\end{tabularx}
+\caption{Descrição PEAS do planeador de viagens.}
+\end{table}
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\textwidth}{@{}l L L@{}}
+\toprule
+\textbf{Propriedade} & \textbf{Só horário} & \textbf{Com atrasos reais} \\
+\midrule
+Observabilidade & Total & Parcial (o atraso futuro não se observa) \\
+Determinismo & Determinista & Estocástico \\
+Episódico/sequencial & Sequencial & Sequencial \\
+Estático/dinâmico & Estático & Dinâmico \\
+Discreto/contínuo & Discreto & Discreto (tempo ao minuto) \\
+Conhecido & Conhecido & Parcialmente (probabilidades estimadas dos dados) \\
+\bottomrule
+\end{tabularx}
+\caption{Propriedades do ambiente. A diferença entre as colunas é a razão de ser do projeto.}
+\end{table}
+
+% =====================================================================
+\section{Dados e recolha}
+\label{sec:dados}
+% =====================================================================
+
+\subsection{Fontes}
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\textwidth}{@{}P{3.6cm} L L@{}}
+\toprule
+\textbf{Fonte} & \textbf{Conteúdo} & \textbf{Utilização} \\
+\midrule
+GTFS dos TUB & 2016 paragens, 80 linhas, 3794 viagens & Grafo da procura; horário de referência \\
+GTFS-RT \texttt{trip\_updates} & Previsões de chegada às paragens que faltam a cada viagem & Hora real de passagem; erro das previsões da app \\
+GTFS-RT \texttt{vehicle\_positions} & Posição GPS e estado de cada autocarro & Validação da hora real \\
+Open-Meteo & Precipitação e temperatura horárias & Efeito da chuva \\
+\bottomrule
+\end{tabularx}
+\caption{Fontes de dados.}
+\end{table}
+
+\subsection{Recolha automática}
+
+A recolha corre sozinha todos os dias, incluindo fins de semana e feriados, nas janelas das
+6h30--10h30 e 16h30--19h30, com um pedido por minuto a cada feed (frequência moderada, combinada com
+os TUB). É disparada por um agendador externo (cron-job.org) que chama um \emph{workflow} do GitHub
+Actions; os ficheiros (\texttt{.pb.gz}) ficam guardados como artefactos e são descarregados e
+processados localmente. Foram recolhidos \textbf{19 dias} (25/11 a 13/12/2026): 12 dias úteis (8 com
+as duas janelas completas), 3 sábados e 4 domingos ou feriados (1 e 8 de dezembro).
+
+\subsection{Da previsão à hora real}
+
+O feed não tem um campo de atraso e só lista as paragens que ainda faltam. A hora real de passagem foi
+deduzida de duas formas:
+\begin{itemize}
+  \item \textbf{Método A (principal):} quando uma paragem desaparece do feed, a hora real é a última
+        previsão feita para ela (no máximo $\approx$1\,min antes). Funciona em todas as paragens.
+  \item \textbf{Método B (validação):} quando o GPS mostra o autocarro \emph{parado} numa paragem,
+        essa hora é uma observação direta.
+\end{itemize}
+Nas 55\,792 passagens de boa qualidade observadas pelos dois métodos, a diferença fica abaixo de
+1\,min em \textbf{91\,\%} dos casos e abaixo de 2\,min em 97\,\% (mediana $-16$\,s, porque o GPS só
+regista o autocarro como parado depois de ter chegado). O método A fica validado.
+
+\subsection{Controlo de qualidade}
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\textwidth}{@{}L r@{}}
+\toprule
+\textbf{Verificação} & \textbf{Resultado} \\
+\midrule
+Viagens com horário impossível no GTFS (23\,h de duração, 2,9\,km em 65\,s, paragens trocadas ou duplicadas) & 17 removidas (0,45\,\%) \\
+Correspondência de identificadores (viagem, paragem, sequência) entre o feed e o GTFS & 100\,\% \\
+Passagens de boa qualidade / imprecisas (feed falhou) / suspeitas (viagem trocada) & 87\,\% / 11\,\% / 1,7\,\% \\
+Troços com tempo real implausível ($<-60$\,s ou $>15$\,min) & 0,27\,\% removidos \\
+Troços com tempo real entre $-60$ e 0\,s (ruído de medição) & 4,6\,\%, mantidos (estatísticas robustas) \\
+Viagens programadas que aparecem no feed & 60--85\,\% conforme o dia \\
+\bottomrule
+\end{tabularx}
+\caption{Controlo de qualidade dos dados.}
+\end{table}
+
+\textbf{Divisão cronológica.} Todos os modelos foram estimados com os dias de \textbf{25/11 a 8/12}
+(treino) e avaliados com os dias de \textbf{9 a 13/12} (teste), que nunca entram na estimação.
+
+% =====================================================================
+\section{Análise exploratória dos atrasos}
+\label{sec:eda}
+% =====================================================================
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{atraso_ao_longo_dia.png}
+\caption{Atraso mediano por meia hora e tipo de dia (a faixa mostra a metade central das passagens dos dias úteis).}
+\label{fig:atraso_dia}
+\end{figure}
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Tipo de dia & Passagens & Atraso mediano & P75 & Atrasadas $>3$\,min \\
+\midrule
+Dia útil & 161\,560 & $+2{,}4$\,min & $+10{,}2$\,min & 47\,\% \\
+Sábado & 32\,075 & $-0{,}1$\,min & $+4{,}3$\,min & 30\,\% \\
+Domingo / feriado & 45\,574 & $-1{,}1$\,min & $+2{,}8$\,min & 24\,\% \\
+\bottomrule
+\end{tabular}
+\caption{Atraso por tipo de dia (passagens de boa qualidade).}
+\end{table}
+
+\begin{itemize}
+  \item \textbf{Ponta da tarde dos dias úteis:} o atraso mediano sobe de $+7$\,min às 16h30 para cerca
+        de $+15$\,min entre as 17h30 e as 18h30; uma em cada quatro passagens vai mais de 20\,min
+        atrasada. Linhas com maior atraso mediano entre as 17h e as 19h: 84 ($+25$\,min), 41, 21, 94,
+        98, 37, 34 e 95 (todas entre $+18$ e $+22$\,min).
+  \item \textbf{Manhã:} atraso pequeno (pico de $+3$\,min por volta das 9h); de manhã cedo e aos fins de
+        semana os autocarros andam ligeiramente \emph{adiantados}.
+  \item \textbf{Teto de 30 minutos:} não aparecem atrasos maiores no feed --- provável limite do sistema
+        de acompanhamento dos TUB.
+  \item \textbf{Chuva:} com poucas horas de chuva nos dias recolhidos, não há efeito visível
+        (mediana $+1{,}0$ sem chuva e $+0{,}8$\,min com chuva); inconclusivo.
+  \item \textbf{Previsões da app:} quase exatas a 2\,min da chegada; a 20--30\,min o erro típico é de
+        2,0\,min (P90: 6,9\,min) e há um \emph{viés}: a app anuncia o autocarro, em média, 0,8\,min mais
+        cedo do que ele chega --- 2,3\,min na ponta da tarde dos dias úteis (dados de 25/11 a 2/12).
+\end{itemize}
+
+% =====================================================================
+\section{Procura determinística}
+\label{sec:procura}
+% =====================================================================
+
+\subsection{Formulação}
+
+\begin{itemize}
+  \item \textbf{Estado:} $(p, t)$, paragem e hora em minutos --- a rede é dependente do tempo.
+  \item \textbf{Ações:} \texttt{Autocarro}(viagem, linha, paragem de saída), apanhando a próxima viagem
+        de cada linha e sentido; \texttt{Pé}(paragem, minutos), até 400\,m a 5\,km/h.
+  \item \textbf{Objetivo:} estar numa paragem a menos de 300\,m do destino. \textbf{Custo:} minutos decorridos.
+  \item \textbf{Heurística:} $h(p) = d_{\text{reta}}(p, \text{destino}) / v_{\max}$, com $v_{\max} = 68{,}8$\,km/h a
+        maior velocidade entre paragens no horário (depois de limpar o GTFS). É admissível (nenhum
+        autocarro vai mais depressa em linha reta) e consistente (desigualdade triangular).
+  \item \textbf{Podas:} só a próxima viagem de cada linha e sentido (as seguintes são dominadas) e
+        dominância por paragem (a primeira expansão de uma paragem é a de menor hora).
+\end{itemize}
+A rede de teste (raio de 4\,km do centro, 7h00--10h30) tem 811 paragens, 11\,233 ligações de
+autocarro e 4769 ligações a pé; cada estado tem, em média, 45 ações.
+
+\subsection{Comparação de algoritmos}
+
+105 casos (12 origens, 3 destinos --- UCP, UMinho, Infias --- e saídas às 7h30, 8h00 e 8h30 de um dia útil):
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Algoritmo & Rota ótima & Nós expandidos (média) & Tempo (média) \\
+\midrule
+Custo uniforme & 100\,\% & 160 & 26\,ms \\
+\AStar{} & 100\,\% & 131 & 24\,ms \\
+\AStar{} pesado, $W=5$ & 100\,\% & 54 & 10\,ms \\
+\AStar{} pesado, $W=10$ & 87\,\% ($+2$\,\% de tempo) & 18 & 3\,ms \\
+Gulosa & 12\,\% ($+159$\,\% de tempo) & 4 & 1\,ms \\
+Feixe, $k=5$ & encontra 84\,\% & 80 & --- \\
+\bottomrule
+\end{tabular}
+\caption{Resultados da procura.}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{eixo_w.png}
+\caption{Esforço e qualidade ao longo do ``eixo $W$'' do \AStar{} pesado.}
+\end{figure}
+
+A heurística é admissível mas pouco informada ($h$ vale cerca de 10\,\% de $h^*$, porque ignora esperas e
+transbordos); por isso o \AStar{} pesado com $W\le 5$ mantém a otimalidade nestes casos. Sem a poda por
+dominância, o mesmo caso expande cerca de 1800 vezes mais nós, sem mudar o custo.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.8\linewidth]{dente_de_serra.png}
+\caption{Duração e hora de chegada ótimas segundo o horário, conforme o minuto de saída.}
+\end{figure}
+
+Sair um minuto mais tarde pode custar 0 ou 10 minutos (``dente de serra''). Com atrasos reais, sair
+``à justa'' torna-se arriscado --- o que as Secções~\ref{sec:markov} e~\ref{sec:mc} quantificam.
+
+% =====================================================================
+\section{Desvio real vs.\ planeado por troço}
+\label{sec:desvios}
+% =====================================================================
+
+\subsection{Definições}
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\textwidth}{@{}l L@{}}
+\toprule
+Troço & Par de paragens consecutivas da mesma viagem \\
+Tempo & Chegada a chegada (o feed não dá a hora de partida; o tempo parado na paragem de origem fica incluído, no real e no planeado) \\
+Variável-alvo & Desvio $d = t_\text{real} - t_\text{planeado}$ (s); rácio $d / t_\text{planeado}$ como complemento. O desvio de um troço é a variação do atraso entre as duas paragens --- mede o atraso \emph{gerado}, não o herdado \\
+Unidade de análise & Troço $\times$ franja de 30\,min $\times$ dia (15\,min dava uma mediana de 1 viagem por célula) \\
+\bottomrule
+\end{tabularx}
+\caption{Definições da análise por troço.}
+\end{table}
+
+\subsection{Indicadores e classificação}
+
+Para os 454 troços com pelo menos 100 viagens em dias úteis calcularam-se: mediana, P85 e P95 do
+desvio; percentagem de viagens atrasadas e adiantadas com um \textbf{limiar fixo} (20\,\% do tempo
+planeado); percentagem de viagens anómalas com um \textbf{limiar robusto} (mediana $+\,3\cdot$MAD do
+próprio troço e franja); e um \textbf{índice de persistência} (fração dos dias em que a mediana diária
+passa o limiar fixo), que separa problemas sistemáticos de episódicos.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.78\linewidth]{desvios_classificacao.png}
+\caption{Classificação dos troços: desvio mediano relativo (x) e persistência (y).}
+\end{figure}
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{@{}lrl@{}}
+\toprule
+Classe & Troços & Critério \\
+\midrule
+Subestimação sistemática & 75 & mediana $>20\,\%$ e persistência $\ge 0{,}7$ \\
+Subestimação intermitente & 6 & mediana $>20\,\%$, persistência $<0{,}7$ \\
+Episódios isolados & 19 & mediana normal, $\ge 5\,\%$ de viagens anómalas (MAD) \\
+Ajustado & 89 & --- \\
+Horário com folga & 265 & mediana $<-20\,\%$ \\
+\bottomrule
+\end{tabular}
+\caption{Classificação dos 454 troços.}
+\end{table}
+
+\textbf{O horário não subestima em todo o lado:} na maioria dos troços o autocarro anda mais depressa
+do que o previsto. A subestimação está concentrada num grupo de troços. O desvio é estatisticamente
+diferente de zero em 360 dos 454 troços (Wilcoxon sobre medianas diárias, correção de
+Benjamini--Hochberg): 83 com o horário curto e 277 com folga.
+
+\subsection{Ranking de troços críticos}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\linewidth]{desvios_ranking_ic.png}
+\caption{Os 20 troços com maior desvio mediano (dias úteis), com IC 95\,\% por \emph{bootstrap} de dias e IC da posição no ranking.}
+\label{fig:ranking}
+\end{figure}
+
+Nos troços do topo o horário dá cerca de 80\,s e o autocarro demora 160--230\,s. Os quatro primeiros
+(Conde Agrolongo III $\rightarrow$ 25 de Abril; Central II e III $\rightarrow$ A.\ Herculano; Cabanas
+$\rightarrow$ Confeiteira I) estão bem separados dos restantes; a partir do quinto, a ordem exata não é
+fiável, e é mais honesto falar em ``o grupo dos 10 piores''. Todos têm persistência de 1 (falham em
+todos os dias): é horário desajustado, não incidentes.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.7\linewidth]{desvios_mapa.png}
+\caption{Desvio mediano por troço (azul: folga; vermelho: subestimado). Traço grosso: subestimação sistemática.}
+\end{figure}
+
+\subsection{Decomposição STL}
+
+Série: desvio médio de todos os troços em cada uma das 14 meias horas recolhidas por dia, nos 8 dias
+úteis completos. A STL com período diário mostra:
+\begin{itemize}
+  \item \textbf{sazonalidade diária dominante} (força 0,93), com pico às 17h00--17h30 ($+19$\,s por troço
+        acima do nível) e folga de manhã cedo e depois das 19h;
+  \item \textbf{tendência} moderada mas pequena (sobe $\approx$6\,s na primeira semana e estabiliza; sem deriva);
+  \item \textbf{resíduo} quase sem autocorrelação, com 5 anomalias (4 delas a 3/12 e uma a 7/12 às 18h30).
+\end{itemize}
+A componente semanal foi tentada (MSTL com período de 7 dias), mas com menos de três semanas ``decora''
+cada dia (força 0,99, resíduo quase nulo): sobreajuste. O efeito do tipo de dia é tratado separando dias
+úteis, sábados e domingos/feriados.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{desvios_stl_rede.png}
+\caption{STL do desvio médio na rede, dias úteis.}
+\end{figure}
+
+% =====================================================================
+\section{Previsão do tempo de percurso}
+\label{sec:previsao}
+% =====================================================================
+
+Para cada viagem, prevê-se o tempo de percurso da sua meia hora usando só os dias anteriores do mesmo
+grupo (útil ou fim de semana/feriado) --- validação \emph{walk-forward}, sem usar o futuro. Modelos:
+horário, ``ontem'', mesmo dia da semana anterior (\emph{naive} sazonal), médias móveis de 3 e 5 dias,
+média exponencial e média de todo o histórico.
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Modelo (troço Senhora-a-Branca $\rightarrow$ S.\ Martinho, teste) & MAE & RMSE & Viés \\
+\midrule
+Horário & 6,3\,min & 7,5\,min & $-6{,}0$\,min \\
+Ontem & 2,2\,min & 2,9\,min & $\approx 0$ \\
+Mesmo dia da semana anterior & 2,1\,min & 2,8\,min & $\approx 0$ \\
+Média móvel de 5 dias / de todo o histórico & \textbf{2,0\,min} & \textbf{2,5\,min} & $\approx 0$ \\
+\bottomrule
+\end{tabular}
+\caption{Previsão do tempo de percurso no período de teste.}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\linewidth]{previsao_trocos_consecutivos.png}
+\caption{Nos 25 troços consecutivos mais usados, o erro da previsão pelos dias anteriores é sempre menor do que o do horário.}
+\end{figure}
+
+Juntar vários dias compensa (reduz o ruído de um dia isolado) e não há sinal de tendência que favoreça
+modelos mais reativos. Os intervalos de previsão a 80\,\% cobrem 71\,\% das viagens --- ainda
+estreitos, por falta de dias ``maus'' no histórico.
+
+% =====================================================================
+\section{Cadeia de Markov dos atrasos}
+\label{sec:markov}
+% =====================================================================
+
+\subsection{Formulação}
+
+\begin{itemize}
+  \item \textbf{Estado} $X_k$: nível de atraso do autocarro na $k$-ésima paragem da viagem ---
+        adiantado ($<-1$\,min), a tempo ($-1$ a $+3$), atraso ligeiro ($+3$ a $+8$), atraso grave ($>+8$).
+  \item \textbf{Passo:} uma paragem; a cadeia descreve a \emph{propagação} do atraso ao longo da viagem.
+  \item \textbf{Estimação:} $\hat p_{ij} = n_{ij} / \sum_l n_{il}$ (máxima verosimilhança, suavização de
+        Laplace), com 149\,068 transições de treino. IC 95\,\% por \emph{bootstrap} de viagens: largura máxima 0,01.
+  \item \textbf{Versão não homogénea:} uma matriz por tipo de dia (útil, fim de semana/feriado) e franja
+        (manhã cedo, ponta da manhã, tarde, ponta da tarde): 8 matrizes.
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{markov_P_franjas.png}
+\caption{Matrizes de transição por tipo de dia e franja.}
+\end{figure}
+
+\subsection{Propriedades}
+
+\begin{itemize}
+  \item A diagonal domina e as transições são só para estados vizinhos. Na ponta da tarde dos dias úteis
+        $P(\text{grave}\to\text{grave}) = 0{,}970$.
+  \item \textbf{Tempo de recuperação} (primeira passagem até ``a tempo'', $(I-Q)\,m = \mathbf 1$): a partir de
+        atraso grave, 158 paragens na ponta da tarde dos dias úteis e 26 de manhã cedo. Uma viagem típica
+        tem 30--40 paragens: \textbf{um atraso grave na ponta da tarde não recupera dentro da viagem}.
+  \item \textbf{Distribuição estacionária:} na ponta da tarde coincide com a observada; nas outras franjas
+        exagera os adiantamentos (as viagens são curtas demais para atingir o regime estacionário).
+\end{itemize}
+
+\subsection{Validação}
+
+\begin{itemize}
+  \item \textbf{Hipótese de 1.ª ordem:} rejeitada pelo teste da razão de verosimilhanças ($G^2 = 2596$, 36
+        g.l.; amostra enorme), mas a 2.ª ordem só reduz a log-loss de teste em 3\,\% (0,316 para 0,307): a
+        aproximação de 1.ª ordem é adequada.
+  \item \textbf{Previsão a $n$ paragens:} a distribuição $P^n$ coincide com a observada no teste (distância de
+        variação total de 0,01 a 1 paragem e 0,10--0,21 a 20 paragens).
+  \item \textbf{Comparação no mesmo protocolo} (Figura~\ref{fig:markov_comp}): a Markov não homogénea é
+        ligeiramente melhor do que a homogénea em todos os horizontes; o AR(1) contínuo ganha em erro
+        pontual (MAE 4,3 contra 4,9\,min a 20 paragens), por causa da \textbf{perda por discretização} em
+        4 estados. Os intervalos a 80\,\% da Markov cobrem 77--86\,\%.
+  \item \textbf{Resíduos:} a cadeia homogénea deixa um padrão horário (subestima 3--4\,min na ponta da
+        tarde; ACF de 0,45 ao desfasamento 1); a não homogénea reduz o resíduo médio por meia hora de 1,6
+        para 0,9\,min e elimina a autocorrelação --- o que \textbf{justifica a versão não homogénea}.
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{markov_comparacao_modelos.png}
+\caption{Erro, log-loss e cobertura dos intervalos por horizonte e modelo (dias de teste).}
+\label{fig:markov_comp}
+\end{figure}
+
+% =====================================================================
+\section{Simulação de Monte Carlo}
+\label{sec:mc}
+% =====================================================================
+
+\subsection{Método}
+
+Cada plano do \AStar{} é simulado $N = 5000$ vezes. Em cada réplica sorteiam-se, para cada autocarro que
+pode passar na paragem (incluindo os anteriores que venham atrasados), o estado de atraso no embarque, o
+estado na saída ($P^n$) e os atrasos em minutos. O passageiro apanha o primeiro autocarro que passa
+depois de chegar à paragem: se o planeado vier adiantado, perde-o; num transbordo, pode perder o
+segundo. Política \emph{rígida}: só a linha do plano. Política \emph{flexível}: qualquer linha que vá da
+mesma paragem à mesma paragem de saída. Erro de Monte Carlo inferior a 1 ponto percentual.
+
+\subsection{Resultados}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{mc_curva_manha.png}
+\caption{Nova Estação $\rightarrow$ UCP, prazo às 9h00: probabilidade de chegar a horas conforme a hora de saída.}
+\end{figure}
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{@{}lcc@{}}
+\toprule
+ & Manhã (UCP, 9h00) & Fim de tarde (estação, 18h30) \\
+\midrule
+Última saída segundo o horário & 8h49 & 18h19 \\
+Última saída com $P \ge 90\,\%$ & 8h32 & 18h11 \\
+Última saída com $P \ge 95\,\%$ & 8h32 & 18h08 \\
+\bottomrule
+\end{tabular}
+\caption{A folga que o horário não mostra (política flexível).}
+\end{table}
+
+\begin{itemize}
+  \item A curva não é monótona: o plano mais rápido de cada minuto pode ser frágil. Às 8h49, o plano com
+        transbordo que o horário dá como chegando às 8h59 só chega a horas em \textbf{6,7\,\%} das réplicas;
+        o autocarro planeado da 2.ª perna só é apanhado em 10\,\%.
+  \item \textbf{Rota mais rápida vs.\ mais fiável} (Caires $\rightarrow$ UMinho): penalizar transbordos dá
+        rotas 2--3\,min mais lentas no horário (1,0 contra 1,8 autocarros), mas a probabilidade média de
+        chegar a horas sobe de \textbf{68\,\% para 85\,\%}.
+  \item \textbf{Política flexível:} ao fim da tarde, apanhar qualquer linha que sirva o percurso em vez de
+        esperar pela linha do plano muda probabilidades de 20--60\,\% para mais de 90\,\%.
+\end{itemize}
+
+\subsection{Validação com os atrasos reais}
+
+487 planos (12 origens $\times$ 3 destinos com prazo às 9h00, e o inverso com prazo às 18h30), repetidos
+nos três dias úteis de teste com os atrasos \textbf{reais}, aplicando as mesmas regras (1057 desfechos;
+801 com previsão dos quatro métodos):
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Método & Brier (todos) & Manhã & Fim de tarde & Com transbordo \\
+\midrule
+Horário (0 ou 1) & 0,217 & 0,214 & 0,230 & 0,419 \\
+Repetir os dias anteriores (\emph{replay}) & 0,109 & 0,110 & 0,105 & 0,177 \\
+Monte Carlo + Markov homogénea & 0,098 & 0,096 & 0,103 & 0,131 \\
+Monte Carlo + Markov não homogénea & \textbf{0,097} & \textbf{0,096} & \textbf{0,100} & \textbf{0,131} \\
+\bottomrule
+\end{tabular}
+\caption{Qualidade das probabilidades previstas (Brier score; 0 = perfeito, 0,25 = moeda ao ar).}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{mc_validacao.png}
+\caption{Calibração e Brier score nos dias de teste.}
+\end{figure}
+
+Probabilidade média prevista pela simulação: 65\,\%; frequência real de chegar a horas: 64\,\%; o horário
+prometia 85\,\%. Por número de autocarros: 1 autocarro --- real 67\,\%, horário 85\,\%, Markov 70\,\%;
+2 autocarros --- real 50\,\%, horário 86\,\%, Markov 53\,\%.
+
+% =====================================================================
+\section{Discussão: onde ganha cada abordagem}
+\label{sec:discussao}
+% =====================================================================
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\textwidth}{@{}l L L@{}}
+\toprule
+\textbf{Abordagem} & \textbf{Ganha em} & \textbf{Perde em} \\
+\midrule
+Séries temporais e médias (Secções~\ref{sec:desvios}--\ref{sec:previsao}) & Explicar o padrão no tempo (sazonalidade diária, tendência, anomalias); prever o tempo de um troço numa franja; erro pontual & Não descreve como o atraso se propaga dentro de uma viagem; precisa de muitas semanas para a sazonalidade semanal \\
+Cadeia de Markov (Secção~\ref{sec:markov}) & Interpretação (persistência, recuperação, regime por franja); distribuição completa; trajetórias para simular & Perda por discretização (pior em erro pontual do que o AR(1)) \\
+Procura \AStar{} (Secção~\ref{sec:procura}) & Encontrar rapidamente o plano ótimo segundo o horário & Ignora a incerteza; o plano mais rápido pode ser frágil \\
+\AStar{} + Markov + Monte Carlo (Secção~\ref{sec:mc}) & Responde diretamente à pergunta (probabilidade de chegar a horas), bem calibrada, para qualquer plano & Plano fixo; atrasos de autocarros diferentes sorteados como independentes \\
+\bottomrule
+\end{tabularx}
+\caption{Pontos fortes e fracos de cada abordagem.}
+\end{table}
+
+As abordagens não competem: as séries temporais \emph{diagnosticam} (onde e quando o horário falha) e
+\emph{validam} a cadeia (os resíduos da Markov homogénea têm sazonalidade, o que justifica a não
+homogénea); a cadeia \emph{modela} a incerteza; a procura e a simulação \emph{decidem}. A diferença de
+erro entre a Markov e o AR(1) deve-se à discretização em estados, não a uma falha da cadeia.
+
+% =====================================================================
+\section{Informação de valor captada pelo projeto}
+\label{sec:valor}
+% =====================================================================
+
+Esta secção reúne a informação útil que o projeto produz, o que se pode tirar dela e para que serve.
+
+\begin{longtable}{@{}P{3.4cm}P{5.6cm}P{5.6cm}@{}}
+\toprule
+\textbf{Informação} & \textbf{O que se tira} & \textbf{Finalidade} \\
+\midrule
+\endhead
+Hora real de passagem em cada paragem (276 mil passagens, validada pelo GPS) & Atraso por linha, paragem, hora e tipo de dia, sem equipamento extra & Base de monitorização contínua da pontualidade; indicadores mensais \\[0.3em]
+Desvio real vs.\ planeado por troço consecutivo & Onde o horário dá tempo a menos (75 troços sistemáticos, no centro) e a mais (265 troços com folga) & Revisão do horário troço a troço; redistribuição de folgas \\[0.3em]
+Índice de persistência e limiar MAD & Separar horário desajustado (todos os dias) de incidentes (dias isolados) & Decidir entre mudar o horário ou intervir no terreno (prioridade BUS, paragens) \\[0.3em]
+Ranking de troços críticos com IC & Lista estável dos 10 piores troços, com a incerteza da posição & Priorizar intervenções com base em evidência \\[0.3em]
+P85 do tempo por troço e franja & Tempo que seria cumprido em 85\,\% das viagens & Proposta concreta de tempos de percurso para o horário \\[0.3em]
+Perfil horário e STL & Pico às 17h00--17h30, padrão repetido todos os dias, tendência estável & Planear reforços e folgas por hora; detetar anomalias (resíduo) \\[0.3em]
+Matrizes de Markov por franja & Probabilidade de um atraso persistir; 158 paragens para recuperar de atraso grave na ponta da tarde & Pontos de regulação: onde vale a pena ``acertar'' o horário a meio da linha \\[0.3em]
+Erro das previsões da app por antecedência e franja & Erro típico de 2\,min a 20--30\,min; viés de $-2{,}3$\,min na ponta da tarde & Corrigir o viés das previsões ao passageiro \\[0.3em]
+Fiabilidade dos transbordos (Monte Carlo) & Planos com 2 autocarros chegam a horas em 50\,\% (o horário promete 86\,\%) & Coordenar horários nos nós de transbordo; informar o passageiro \\[0.3em]
+Folga necessária por origem, destino e prazo & Ex.: sair 17\,min antes do que o horário indica para ter 90\,\% de chegar às 9h00 à UCP & Informação ao passageiro (``para chegar com segurança, saia até\ldots'') \\[0.3em]
+Cobertura do feed (60--85\,\% das viagens) e teto de 30\,min & Lacunas do sistema de acompanhamento & Melhorar a qualidade do próprio feed GTFS-RT \\
+\bottomrule
+\caption{Informação de valor captada pelo projeto.}
+\end{longtable}
+
+% =====================================================================
+\section{Apoio à decisão para os TUB}
+\label{sec:decisao}
+% =====================================================================
+
+\subsection{Horário}
+
+\begin{enumerate}
+  \item \textbf{Rever os tempos dos troços críticos.} Usar o P85 por franja como tempo de referência nos 10
+        troços do topo do ranking (Figura~\ref{fig:ranking}). Nesses troços a soma dos acréscimos
+        recomendados na ponta da tarde é de cerca de 40\,min (repartidos por várias linhas), o que dá uma
+        ideia da ordem de grandeza do desajuste.
+  \item \textbf{Redistribuir folgas.} 265 troços têm tempo a mais: retirar parte dessa folga em zonas
+        periféricas e passá-la para os troços do centro mantém a duração total das viagens e reduz os
+        adiantamentos (que fazem os passageiros perder o autocarro).
+  \item \textbf{Horários por franja.} O padrão horário é forte e estável: tempos de percurso diferentes para
+        a ponta da tarde (17h--19h) e para o resto do dia ajustam-se melhor do que um tempo único.
+\end{enumerate}
+
+\subsection{Operação}
+
+\begin{enumerate}[resume]
+  \item \textbf{Pontos de regulação.} Um atraso grave não recupera dentro da viagem na ponta da tarde.
+        Pontos de acerto a meio das linhas mais longas e uma folga no terminal antes da viagem seguinte
+        evitam que o atraso passe de uma viagem para a outra.
+  \item \textbf{Transbordos frágeis.} Nos nós com muitos transbordos (Senhora-a-Branca, Central, Rotunda da
+        Estação), coordenar horários ou garantir esperas curtas nas ligações mais usadas.
+  \item \textbf{Linhas prioritárias.} Linhas 84, 41, 21, 94, 98, 37, 34 e 95 têm atrasos medianos de
+        18--25\,min entre as 17h e as 19h: candidatas a reforço, a corredores BUS ou a prioridade semafórica
+        nos troços críticos que atravessam.
+\end{enumerate}
+
+\subsection{Informação ao passageiro}
+
+\begin{enumerate}[resume]
+  \item \textbf{Corrigir o viés das previsões} da app por franja e antecedência (por exemplo, $+2$\,min na
+        ponta da tarde para previsões a mais de 20\,min).
+  \item \textbf{Mostrar a fiabilidade}, não só a hora: ``saída às 8h32 --- 90\,\% de chegar a horas''. O
+        simulador deste projeto calcula esse número para qualquer origem, destino e prazo.
+  \item \textbf{Recomendar a política flexível}: em corredores servidos por várias linhas, indicar ``qualquer
+        destas linhas serve'' aumenta muito a probabilidade de chegar a horas.
+\end{enumerate}
+
+\subsection{Monitorização}
+
+\begin{enumerate}[resume]
+  \item \textbf{Painel contínuo} com os indicadores deste relatório (atraso por linha e hora, ranking de
+        troços com persistência, anomalias da STL), atualizado diariamente a partir do feed --- o mesmo
+        processo de recolha já está automatizado.
+\end{enumerate}
+
+% =====================================================================
+\section{Tópicos de análise: casos que merecem mais atenção}
+\label{sec:casos}
+% =====================================================================
+
+\begin{longtable}{@{}P{3.2cm}P{4.3cm}P{3.6cm}P{3.6cm}@{}}
+\toprule
+\textbf{Caso} & \textbf{Evidência} & \textbf{Porque importa} & \textbf{Estudo / procura sugerida} \\
+\midrule
+\endhead
+Troços que começam em Central, Conde Agrolongo, Senhora-a-Branca & Topo do ranking; P85 de $\approx$300\,s já de manhã cedo, quando quase não há trânsito & Pode ser tempo de regulação na paragem (autocarros adiantados à espera), não trânsito & Confirmar com os TUB quais são pontos de regulação; obter a hora de partida para separar o tempo parado do tempo em andamento \\[0.3em]
+Ponta da tarde, 17h--18h30 & Atraso mediano de $+15$\,min; atraso grave persiste ($P=0{,}97$) & É onde o horário é menos útil & Estudo por linha e troço só nesta franja; cruzar com dados de tráfego e semáforos \\[0.3em]
+Linhas 84, 41, 21, 94, 98 & 20--25\,min de atraso mediano na ponta & Afeta mais passageiros & Decompor o atraso destas linhas troço a troço (onde é gerado) e no terminal (herdado) \\[0.3em]
+Transbordos & 2 autocarros: 50\,\% a horas & É a maior fonte de falha dos planos & Identificar os pares de linhas com mais falhas; testar folgas mínimas de ligação no simulador \\[0.3em]
+Adiantamentos & 52\,\% dos registos troço-viagem 20\,\% abaixo do planeado; manhã cedo e fins de semana adiantados & Um autocarro adiantado faz perder a viagem a quem chega a tempo & Medir quantos passageiros perdem o autocarro por adiantamento; rever tempos nas zonas periféricas \\[0.3em]
+Teto de 30\,min no feed & Nenhum atraso registado acima de $\approx$30\,min & Subestima os piores casos & Perguntar aos TUB; comparar com o GPS nas viagens mais atrasadas \\[0.3em]
+Viagens ausentes do feed (15--40\,\%) & Cobertura de 60--85\,\% & Os indicadores podem estar enviesados se faltarem sempre as mesmas viagens & Ver se as ausentes se concentram em certas linhas, veículos ou horas \\[0.3em]
+Anomalias de 3/12 e 7/12 & Resíduos da STL fora de $3\cdot$MAD & Dias em que toda a rede se atrasou & Cruzar com meteorologia, obras e eventos \\[0.3em]
+Efeito da chuva & Inconclusivo (poucas horas de chuva) & Planeamento em dias de chuva & Repetir com um inverno completo, comparando a mesma hora com e sem chuva \\[0.3em]
+Época escolar vs.\ férias & Não observável em 3 semanas & Muda a procura e o trânsito & Continuar a recolha nas férias de Natal e comparar \\
+\bottomrule
+\caption{Casos que merecem mais atenção.}
+\end{longtable}
+
+% =====================================================================
+\section{Sugestões de melhoria}
+\label{sec:melhorias}
+% =====================================================================
+
+\subsection{Dos modelos}
+\begin{itemize}
+  \item \textbf{Efeito do dia no Monte Carlo:} um fator comum a todos os autocarros de um dia (num dia de
+        trânsito todos se atrasam juntos), para alargar a incerteza onde ela é real.
+  \item \textbf{Mais estados na Markov} (partir o atraso grave em 8--15 e $>$15\,min) ou uma versão
+        contínua, para reduzir a perda por discretização.
+  \item \textbf{Procura com tempos estimados:} correr o \AStar{} com os P50/P85 por troço e franja em vez do
+        horário e comparar as rotas recomendadas.
+  \item \textbf{ETS/SARIMA por troço} quando houver várias semanas; modelo autorregressivo comum a todos os troços.
+  \item \textbf{MDP} (Secção~\ref{sec:futuro}): re-planear em cada paragem conforme o atraso observado.
+\end{itemize}
+
+\subsection{Dos dados}
+\begin{itemize}
+  \item Hora de \textbf{partida} das paragens (separar tempo parado de tempo em andamento).
+  \item Identificação dos \textbf{pontos de regulação} e das folgas de terminal.
+  \item Dados \textbf{históricos} de tempo real dos TUB, para estudar sazonalidade semanal e época escolar.
+  \item Feed sem teto de 30\,min e com cobertura de todas as viagens.
+\end{itemize}
+
+% =====================================================================
+\section{Limitações}
+\label{sec:limitacoes}
+% =====================================================================
+
+\begin{itemize}
+  \item 19 dias de dados: tendência, sazonalidade semanal e época escolar não são observáveis.
+  \item Ruído de medição de $\pm$15--30\,s na hora real, grande em troços de $\approx$1\,min (por isso
+        estatísticas robustas e agregação).
+  \item Tempo chegada a chegada: o tempo parado na paragem não se separa do tempo em andamento.
+  \item Feed com 60--85\,\% das viagens e sem atrasos acima de $\approx$30\,min.
+  \item Simulação com plano fixo, tempo a pé determinístico e autocarros independentes entre si.
+  \item Validação da simulação com 3 dias úteis de teste.
+\end{itemize}
+
+% =====================================================================
+\section{Conclusões e trabalho futuro}
+\label{sec:futuro}
+% =====================================================================
+
+\subsection{Conclusões}
+
+\begin{enumerate}
+  \item A pergunta do projeto tem resposta: para chegar a horas com probabilidade elevada é preciso sair
+        mais cedo do que o horário sugere, e a combinação \AStar{} + Markov + Monte Carlo calcula quanto,
+        com probabilidades bem calibradas nos dias de teste.
+  \item O horário é otimista sobretudo na ponta da tarde e em viagens com transbordo; mas não é curto em
+        todo o lado --- há um grupo de troços do centro sistematicamente subestimados e muitos troços com folga.
+  \item O atraso tem um padrão diário forte e estável, nasce em poucos troços e não recupera dentro da
+        viagem na ponta da tarde.
+  \item A procura informada encontra rotas ótimas em milissegundos; o \AStar{} pesado com $W \le 5$ manteve
+        a otimalidade com 2,5$\times$ menos nós.
+  \item A cadeia de Markov não homogénea é justificada pelos resíduos; perde para um modelo contínuo em erro
+        pontual (discretização), mas é interpretável e alimenta a simulação.
+\end{enumerate}
+
+\subsection{Extensão: processo de decisão de Markov}
+
+Hoje o plano é fixo. Num MDP o passageiro decide em cada paragem: apanhar este autocarro, esperar ou ir a
+pé, conforme a hora e o que observa.
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\textwidth}{@{}l L@{}}
+\toprule
+Estado & (paragem, minuto); numa versão mais rica, também o estado de atraso do próximo autocarro (POMDP) \\
+Ações & Apanhar o próximo autocarro da linha $L$ e sair em $S$; esperar 1\,min; andar até uma paragem vizinha \\
+Transições & Da cadeia de Markov (hora de passagem no embarque e chegada à saída via $P^n$), discretizadas ao minuto \\
+Recompensa & 1 se chegar até ao prazo, 0 caso contrário: $V(s)$ é a probabilidade ótima de chegar a horas \\
+Resolução & \emph{Backward induction}: o tempo só avança, o grafo é acíclico e a solução é exata \\
+Dimensão & $\approx$800 paragens $\times$ 90 minutos $\approx$ 72 mil estados \\
+Avaliação & Política MDP vs.\ plano \AStar{} fixo vs.\ política flexível, no simulador e no \emph{replay} com dados reais \\
+\bottomrule
+\end{tabularx}
+\caption{Formulação da extensão MDP.}
+\end{table}
+
+O resultado seria uma \textbf{política} (``se às 8h40 estiveres na Rotunda da Estação, apanha a primeira
+linha que vá à Senhora-a-Branca'') em vez de um plano --- o que um passageiro real faz e o que um
+planeador de viagens deveria recomendar.
+
+% =====================================================================
+\appendix
+\section{Reprodutibilidade}
+% =====================================================================
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\textwidth}{@{}l L@{}}
+\toprule
+\textbf{Ficheiro} & \textbf{Conteúdo} \\
+\midrule
+\texttt{src/recolha\_rt.py}, \texttt{meteo.py}, \texttt{.github/workflows/} & Recolha automática \\
+\texttt{src/processar\_rt.py} & Passagens, hora real, qualidade \\
+\texttt{src/gtfs.py}, \texttt{grafo.py}, \texttt{procura.py} & GTFS, grafo dependente do tempo, algoritmos de procura \\
+\texttt{src/previsao.py} & Previsão \emph{walk-forward} \\
+\texttt{src/markov.py} & Cadeia de Markov \\
+\texttt{src/simulacao.py} & Monte Carlo e \emph{replay} \\
+\texttt{src/desvios.py} & Troços, indicadores, ranking, séries para a STL \\
+\texttt{notebooks/01}--\texttt{07} & Rede; tempo real; procura; previsão; Markov; Monte Carlo; desvios e STL \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% =====================================================================
+\begin{thebibliography}{9}
+
+\bibitem{aima}
+S.~Russell e P.~Norvig.
+\newblock \emph{Artificial Intelligence: A Modern Approach}.
+\newblock 4.ª ed., Pearson, 2021.
+
+\bibitem{tubgtfs}
+Transportes Urbanos de Braga.
+\newblock \emph{GTFS --- Transportes Urbanos de Braga}.
+\newblock \url{https://dados.gov.pt/pt/datasets/gtfs-transportes-urbanos-de-braga/}.
+
+\bibitem{gtfsrt}
+Google / MobilityData.
+\newblock \emph{GTFS Realtime Reference}.
+\newblock \url{https://gtfs.org/realtime/reference/}.
+
+\bibitem{stl}
+R.~B.~Cleveland, W.~S.~Cleveland, J.~E.~McRae e I.~Terpenning.
+\newblock STL: A seasonal-trend decomposition procedure based on Loess.
+\newblock \emph{Journal of Official Statistics}, 6(1):3--73, 1990.
+
+\bibitem{hyndman}
+R.~J.~Hyndman e G.~Athanasopoulos.
+\newblock \emph{Forecasting: Principles and Practice}.
+\newblock 3.ª ed., OTexts, 2021.
+
+\bibitem{brier}
+G.~W.~Brier.
+\newblock Verification of forecasts expressed in terms of probability.
+\newblock \emph{Monthly Weather Review}, 78(1):1--3, 1950.
+
+\bibitem{openmeteo}
+Open-Meteo.
+\newblock \emph{Weather Forecast API}.
+\newblock \url{https://open-meteo.com/}.
+
+\end{thebibliography}
+
+\end{document}

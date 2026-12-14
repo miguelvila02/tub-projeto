@@ -17,9 +17,11 @@ import pandas as pd
 
 FAIXA_MIN = 30                      # largura da faixa horária (min)
 GRUPO = {"util": "util", "sabado": "fim_de_semana", "domingo_feriado": "fim_de_semana"}
+GRUPO_3 = {"util": "util", "sabado": "sabado", "domingo_feriado": "domingo_feriado"}
 
 
-def percursos(passagens: pd.DataFrame, a: str, b: str, so_boas: bool = True) -> pd.DataFrame:
+def percursos(passagens: pd.DataFrame, a: str, b: str, so_boas: bool = True,
+              grupos: dict | None = None) -> pd.DataFrame:
     """Uma linha por viagem que passou em A e depois em B: tempo real e tempo do horário (min)."""
     p = passagens
     if so_boas:
@@ -33,7 +35,7 @@ def percursos(passagens: pd.DataFrame, a: str, b: str, so_boas: bool = True) -> 
     df = pd.DataFrame({
         "data": pd.to_datetime(j["data"]).dt.date,
         "trip_id": j["trip_id"], "linha": j["linha"], "tipo_dia": j["tipo_dia"],
-        "grupo": j["tipo_dia"].map(GRUPO),
+        "grupo": j["tipo_dia"].map(grupos or GRUPO),
         "saida": j["hora_real_a"],
         "real": (j["hora_real_b"] - j["hora_real_a"]).dt.total_seconds() / 60,
         "horario": (j["hora_horario_b"] - j["hora_horario_a"]).dt.total_seconds() / 60,
@@ -52,7 +54,8 @@ def perfil_diario(df: pd.DataFrame) -> pd.DataFrame:
 
 # ---------------------------------------------------------------------------
 # Modelos: cada um recebe o histórico (dias anteriores do mesmo grupo, já em perfil
-# dia × faixa, por ordem cronológica) e a faixa a prever; devolve minutos ou NaN.
+# dia × faixa, por ordem cronológica), a faixa a prever e o dia a prever;
+# devolve minutos ou NaN.
 # ---------------------------------------------------------------------------
 
 def _coluna(hist: pd.DataFrame, faixa: int) -> pd.Series:
@@ -67,13 +70,26 @@ def _coluna(hist: pd.DataFrame, faixa: int) -> pd.Series:
     return s.dropna()
 
 
-def m_ontem(hist, faixa):
+def m_ontem(hist, faixa, dia=None):
     s = _coluna(hist, faixa)
     return s.iloc[-1] if len(s) else np.nan
 
 
+def m_semana_anterior(hist, faixa, dia):
+    """Naive sazonal semanal: a mesma faixa no último dia com o mesmo dia da semana."""
+    s = _coluna(hist, faixa)
+    s = s[[d.weekday() == dia.weekday() for d in s.index]]
+    return s.iloc[-1] if len(s) else np.nan
+
+
+def m_todo_historico(hist, faixa, dia=None):
+    """Média por faixa de todos os dias anteriores do grupo."""
+    s = _coluna(hist, faixa)
+    return s.mean() if len(s) else np.nan
+
+
 def m_media(k):
-    def f(hist, faixa):
+    def f(hist, faixa, dia=None):
         s = _coluna(hist, faixa)
         return s.iloc[-k:].mean() if len(s) else np.nan
     f.__name__ = f"media_{k}"
@@ -81,7 +97,7 @@ def m_media(k):
 
 
 def m_exponencial(alfa=0.5):
-    def f(hist, faixa):
+    def f(hist, faixa, dia=None):
         s = _coluna(hist, faixa)
         if not len(s):
             return np.nan
@@ -95,9 +111,11 @@ def m_exponencial(alfa=0.5):
 
 MODELOS = {
     "ontem": m_ontem,
-    "média móvel (2 dias)": m_media(2),
+    "mesmo dia da semana anterior": m_semana_anterior,
     "média móvel (3 dias)": m_media(3),
+    "média móvel (5 dias)": m_media(5),
     "média exponencial (α = 0,5)": m_exponencial(0.5),
+    "média de todo o histórico": m_todo_historico,
 }
 
 
@@ -119,7 +137,7 @@ def walk_forward(df: pd.DataFrame, modelos: dict | None = None, min_hist: int = 
         dia = df[df["data"] == d].copy()
         dia["n_hist"] = len(anteriores)
         for nome, f in modelos.items():
-            cache = {fx: f(hist, fx) for fx in dia["faixa"].unique()}
+            cache = {fx: f(hist, fx, d) for fx in dia["faixa"].unique()}
             dia[nome] = dia["faixa"].map(cache)
         saidas.append(dia)
     return pd.concat(saidas, ignore_index=True) if saidas else pd.DataFrame()
@@ -132,6 +150,7 @@ def avaliar(res: pd.DataFrame, colunas: list[str], tolerancia: float = 2.0) -> p
         ok = res[c].notna()
         e = res.loc[ok, c] - res.loc[ok, "real"]
         linhas.append({"modelo": c, "viagens": int(ok.sum()), "cobertura": ok.mean(),
-                       "MAE (min)": e.abs().mean(), "viés (min)": e.mean(),
+                       "MAE (min)": e.abs().mean(), "RMSE (min)": np.sqrt((e ** 2).mean()),
+                       "viés (min)": e.mean(),
                        f"% a ≤ {tolerancia:g} min": (e.abs() <= tolerancia).mean() * 100})
     return pd.DataFrame(linhas).set_index("modelo")
