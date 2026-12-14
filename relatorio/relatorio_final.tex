@@ -57,8 +57,8 @@
   \vspace{1.2em}
   {\large Relatório de Projeto\par}
   \vspace{0.8em}
-  {\large\itshape Chegar a horas em Braga: procura informada, cadeias de Markov\\
-  e simulação de Monte Carlo na rede dos TUB\par}
+  {\large\itshape Chegar a horas em Braga: procura informada, cadeias de Markov,\\
+  simulação de Monte Carlo e decisão sequencial na rede dos TUB\par}
   \vspace*{\fill}\vspace*{\fill}
   {\large\bfseries Luís Miguel da Silva Vila\par}
   \vspace{0.3em}
@@ -82,7 +82,8 @@ Este projeto pergunta \emph{a que horas é preciso sair, e por onde, para chegar
 probabilidade elevada} na rede dos Transportes Urbanos de Braga (TUB). Para responder,
 recolheram-se automaticamente os dados de tempo real dos TUB durante 19 dias (25/11 a 13/12/2026;
 276\,095 passagens de autocarros por paragens, 65 linhas) e combinaram-se três técnicas de
-Inteligência Artificial: procura informada (\AStar), cadeias de Markov e simulação de Monte Carlo.
+Inteligência Artificial: procura informada (\AStar), cadeias de Markov e simulação de Monte Carlo,
+e, por fim, um processo de decisão de Markov (MDP) que decide em cada paragem.
 
 \begin{itemize}
   \item \textbf{O horário é otimista.} Em 487 planos de viagem gerados pelo \AStar{} e repetidos com os
@@ -92,6 +93,11 @@ Inteligência Artificial: procura informada (\AStar), cadeias de Markov e simula
   \item \textbf{A simulação acerta.} A combinação \AStar{} + cadeia de Markov + Monte Carlo deu
         probabilidades bem calibradas: Brier score de \destaque{0,097} contra 0,217 do horário e
         0,109 de repetir o que aconteceu nos dias anteriores.
+  \item \textbf{Decidir pelo caminho compensa.} Uma \emph{política} MDP, que em cada paragem e minuto
+        escolhe entre esperar, andar a pé ou apanhar o primeiro autocarro que sirva, chegou a horas em
+        \destaque{68\,\%} das viagens de teste com os atrasos reais, contra 63\,\% do melhor plano fixo
+        do \AStar{} (diferença significativa, $p \approx 0{,}002$). Para chegar à UCP às 9h00 com 90\,\% de
+        probabilidade, pode sair-se da Nova Estação às 8h40 em vez das 8h32.
   \item \textbf{Os atrasos têm hora marcada.} Nos dias úteis o atraso mediano passa de cerca de
         $+3$\,min de manhã para \destaque{$+15$\,min entre as 17h30 e as 18h30}; aos fins de semana e
         feriados a rede anda a horas. O padrão repete-se todos os dias (força da sazonalidade diária
@@ -141,6 +147,8 @@ uma probabilidade elevada (por exemplo, 90\,\% ou 95\,\%)?
   \item Modelar a propagação dos atrasos com uma cadeia de Markov e validá-la.
   \item Estimar a probabilidade de chegar a horas com simulação de Monte Carlo e validá-la com os
         atrasos reais.
+  \item Passar de um plano fixo a uma política que decide em cada paragem (processo de decisão de
+        Markov) e medir o ganho com os atrasos reais.
   \item Traduzir os resultados em informação útil para os TUB (apoio à decisão).
 \end{enumerate}
 
@@ -157,7 +165,7 @@ Formulação de problemas & Estado (paragem, hora), ações autocarro/a pé, cus
 Procura não informada e informada & Custo uniforme, \AStar, \AStar{} pesado, gulosa, feixe; heurística admissível e consistente; $b^*$ \\
 Cadeias de Markov & Estados de atraso, estimação de $P$, $P^n$, distribuição estacionária, tempos de primeira passagem, teste de ordem (Secção~\ref{sec:markov}) \\
 Raciocínio sob incerteza & Simulação de Monte Carlo, probabilidades calibradas (Secção~\ref{sec:mc}) \\
-Decisões sequenciais (MDP) & Planeamento da extensão (Secção~\ref{sec:futuro}) \\
+Decisões sequenciais (MDP) & Estado, ações, equação de Bellman, \emph{backward induction}, política ótima (Secção~\ref{sec:mdp}) \\
 \bottomrule
 \end{tabularx}
 \end{table}
@@ -638,6 +646,124 @@ prometia 85\,\%. Por número de autocarros: 1 autocarro --- real 67\,\%, horári
 2 autocarros --- real 50\,\%, horário 86\,\%, Markov 53\,\%.
 
 % =====================================================================
+\section{Decidir em cada paragem: processo de decisão de Markov}
+\label{sec:mdp}
+% =====================================================================
+
+Até aqui o passageiro segue um \emph{plano fixo} do \AStar{} e a simulação diz com que probabilidade esse
+plano resulta. Um passageiro real decide pelo caminho: se o autocarro já passou, apanha outro; se está
+em cima da hora, talvez vá a pé. Um processo de decisão de Markov (MDP) formaliza isto, e o resultado
+deixa de ser um plano para passar a ser uma \textbf{política}: a melhor ação para cada paragem e minuto.
+
+\subsection{Formulação}
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\textwidth}{@{}l L@{}}
+\toprule
+\textbf{Componente} & \textbf{Definição} \\
+\midrule
+Estado & $s = (p, t, c)$: paragem $p$, minuto $t$ (de 7h40 ao prazo) e minutos $c$ já andados desde o último autocarro \\
+Ações & Esperar 1\,min; andar até uma paragem vizinha ($\le 400$\,m); \textbf{apanhar o primeiro autocarro, de qualquer linha, que vá de $p$ a $s$} \\
+Transições & Hora de passagem em $p$ e de chegada a $s$ sorteadas com a cadeia de Markov não homogénea (Secção~\ref{sec:markov}), com as regras do simulador; 128 amostras por par $(p, s)$ \\
+Recompensa & 1 se estiver num destino até ao prazo, 0 caso contrário; $V(s)$ é a probabilidade ótima de chegar a horas \\
+Resolução & \emph{Backward induction}: o tempo só avança, o grafo de estados é acíclico e a solução é exata \\
+Desempate & Entre ações a menos de 0,5 p.p.\ da melhor, a de menor hora esperada de chegada \\
+Caminhada & \textbf{Orçamento de 10\,min} a pé entre autocarros (versão principal) ou \textbf{livre} \\
+\bottomrule
+\end{tabularx}
+\caption{Formulação do MDP.}
+\end{table}
+
+\[
+V(s) = \max_{a}\; \mathbb{E}\big[\,V(s') \mid s, a\,\big], \qquad
+V(\text{destino}, t) = 1 \text{ se } t \le \text{prazo}, \qquad V(\cdot, t) = 0 \text{ se } t > \text{prazo}.
+\]
+
+Para Nova Estação $\rightarrow$ UCP o corredor tem 156 paragens; com 81 minutos e 11 camadas de caminhada
+($c = 0,\dots,10$) são cerca de 139 mil estados, resolvidos em 5\,s. A política avalia-se sempre com
+\emph{amostras novas} da cadeia (não as usadas para a resolver) e com os atrasos reais.
+
+\subsection{Resultados: Nova Estação $\rightarrow$ UCP}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{mdp_curva.png}
+\caption{Probabilidade de chegar à UCP até às 9h00 conforme a hora de saída: plano fixo do \AStar{} vs.\ política MDP.}
+\end{figure}
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{@{}lcc@{}}
+\toprule
+ & Última saída com $P \ge 90\,\%$ & com $P \ge 95\,\%$ \\
+\midrule
+\AStar{} rígido & 8h29 & 8h29 \\
+\AStar{} flexível & 8h32 & 8h32 \\
+\textbf{MDP ($\le$ 10\,min a pé)} & \textbf{8h40} & \textbf{8h38} \\
+MDP (caminhada livre) & 8h41 & 8h41 \\
+\bottomrule
+\end{tabular}
+\caption{Última saída segura (o horário dá 8h49 como a horas).}
+\end{table}
+
+\begin{itemize}
+  \item A política nunca fica abaixo do plano do \AStar{}, porque o plano fixo é só uma das políticas possíveis.
+        Não tem as quedas bruscas do \AStar{} (transbordos apertados, autocarros ``à justa'').
+  \item Na prática a política é simples: com tempo, ``vai à Rotunda da Estação e apanha a linha 87'' (direta,
+        sem transbordo); em cima da hora, apanha o primeiro autocarro que sirva o troço escolhido e volta a
+        decidir onde sai.
+  \item \textbf{Caminhada, com franqueza:} quando o prazo aperta (8h20--8h40), o MDP anda 7--16\,min no total
+        contra 1--8\,min do \AStar{}: troca minutos a pé, que são certos, por troços de autocarro mais fiáveis.
+        Sem orçamento, entre as 8h30 e as 8h40 a política manda fazer tudo a pé (19\,min) --- racional para
+        o objetivo, mas não é o que se quer recomendar. Por isso a versão principal limita a caminhada.
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\linewidth]{mdp_mapa_valor.png}
+\caption{Função valor $V(p, t)$: probabilidade de ainda chegar à UCP às 9h00 a partir de cada paragem, às 8h35 e às 8h45.}
+\end{figure}
+
+\subsection{Validação com os atrasos reais}
+
+Para as 12 origens $\times$ 3 destinos (UCP, UMinho, Infias), prazo às 9h00 e saídas das 8h00 às 8h50 de 5
+em 5\,min, cada método foi repetido nos três dias úteis de teste com os atrasos reais (575 desfechos em
+que os quatro métodos são decidíveis).
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+ & \multicolumn{4}{c}{Chegou a horas (real)} & & \\
+\cmidrule(lr){2-5}
+Método & UCP & UMinho & Infias & \textbf{Total} & Previsto & Brier \\
+\midrule
+\AStar{} rígido & 60\,\% & 46\,\% & 64\,\% & 57\,\% & 55\,\% & 0,111 \\
+\AStar{} flexível & 66\,\% & 49\,\% & 73\,\% & 63\,\% & 62\,\% & 0,104 \\
+\textbf{MDP ($\le$ 10\,min a pé)} & \textbf{70\,\%} & \textbf{58\,\%} & \textbf{75\,\%} & \textbf{68\,\%} & 68\,\% & \textbf{0,068} \\
+MDP (caminhada livre) & 72\,\% & 62\,\% & 76\,\% & 70\,\% & 72\,\% & 0,051 \\
+\bottomrule
+\end{tabular}
+\caption{Validação nos dias de teste: frequência real de chegar a horas, probabilidade média prevista e Brier score.}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{mdp_validacao.png}
+\caption{Chegadas a horas por destino e qualidade das probabilidades anunciadas.}
+\end{figure}
+
+\begin{itemize}
+  \item Na mesma viagem e no mesmo dia, o MDP chegou a horas e o \AStar{} flexível não em 47 casos; o contrário
+        em 21 (teste do sinal, $p \approx 0{,}002$).
+  \item A probabilidade anunciada pelo MDP bate com a frequência real (68\,\% contra 68\,\%): o passageiro
+        recebe uma decisão melhor \emph{e} uma estimativa honesta da sua fiabilidade.
+  \item O ganho é maior para a UMinho (49\,\% $\rightarrow$ 58\,\%), o destino com mais transbordos, e pequeno
+        para Infias, já bem servido.
+\end{itemize}
+
+% =====================================================================
 \section{Discussão: onde ganha cada abordagem}
 \label{sec:discussao}
 % =====================================================================
@@ -652,6 +778,7 @@ Séries temporais e médias (Secções~\ref{sec:desvios}--\ref{sec:previsao}) & 
 Cadeia de Markov (Secção~\ref{sec:markov}) & Interpretação (persistência, recuperação, regime por franja); distribuição completa; trajetórias para simular & Perda por discretização (pior em erro pontual do que o AR(1)) \\
 Procura \AStar{} (Secção~\ref{sec:procura}) & Encontrar rapidamente o plano ótimo segundo o horário & Ignora a incerteza; o plano mais rápido pode ser frágil \\
 \AStar{} + Markov + Monte Carlo (Secção~\ref{sec:mc}) & Responde diretamente à pergunta (probabilidade de chegar a horas), bem calibrada, para qualquer plano & Plano fixo; atrasos de autocarros diferentes sorteados como independentes \\
+MDP (Secção~\ref{sec:mdp}) & Decide em cada paragem; chega a horas mais vezes do que o melhor plano fixo; a função valor diz onde ainda é seguro estar & Tende a andar mais a pé; não usa o que a app mostra sobre os próximos autocarros; mais pesado de calcular (segundos por destino) \\
 \bottomrule
 \end{tabularx}
 \caption{Pontos fortes e fracos de cada abordagem.}
@@ -659,7 +786,8 @@ Procura \AStar{} (Secção~\ref{sec:procura}) & Encontrar rapidamente o plano ó
 
 As abordagens não competem: as séries temporais \emph{diagnosticam} (onde e quando o horário falha) e
 \emph{validam} a cadeia (os resíduos da Markov homogénea têm sazonalidade, o que justifica a não
-homogénea); a cadeia \emph{modela} a incerteza; a procura e a simulação \emph{decidem}. A diferença de
+homogénea); a cadeia \emph{modela} a incerteza; a procura e a simulação \emph{avaliam} planos; o MDP
+\emph{decide} pelo caminho, usando a cadeia como modelo de transição. A diferença de
 erro entre a Markov e o AR(1) deve-se à discretização em estados, não a uma falha da cadeia.
 
 % =====================================================================
@@ -683,6 +811,7 @@ Perfil horário e STL & Pico às 17h00--17h30, padrão repetido todos os dias, t
 Matrizes de Markov por franja & Probabilidade de um atraso persistir; 158 paragens para recuperar de atraso grave na ponta da tarde & Pontos de regulação: onde vale a pena ``acertar'' o horário a meio da linha \\[0.3em]
 Erro das previsões da app por antecedência e franja & Erro típico de 2\,min a 20--30\,min; viés de $-2{,}3$\,min na ponta da tarde & Corrigir o viés das previsões ao passageiro \\[0.3em]
 Fiabilidade dos transbordos (Monte Carlo) & Planos com 2 autocarros chegam a horas em 50\,\% (o horário promete 86\,\%) & Coordenar horários nos nós de transbordo; informar o passageiro \\[0.3em]
+Função valor do MDP $V(p, t)$ & Para cada paragem e minuto, a probabilidade de ainda chegar a horas e a melhor ação & Avisos e recomendações ao passageiro por paragem (``daqui ainda chega se apanhar o primeiro autocarro para X'') \\[0.3em]
 Folga necessária por origem, destino e prazo & Ex.: sair 17\,min antes do que o horário indica para ter 90\,\% de chegar às 9h00 à UCP & Informação ao passageiro (``para chegar com segurança, saia até\ldots'') \\[0.3em]
 Cobertura do feed (60--85\,\% das viagens) e teto de 30\,min & Lacunas do sistema de acompanhamento & Melhorar a qualidade do próprio feed GTFS-RT \\
 \bottomrule
@@ -730,6 +859,9 @@ Cobertura do feed (60--85\,\% das viagens) e teto de 30\,min & Lacunas do sistem
         simulador deste projeto calcula esse número para qualquer origem, destino e prazo.
   \item \textbf{Recomendar a política flexível}: em corredores servidos por várias linhas, indicar ``qualquer
         destas linhas serve'' aumenta muito a probabilidade de chegar a horas.
+  \item \textbf{Recomendar decisões, não só rotas}: a política MDP dá, para cada paragem e minuto, a melhor
+        ação (``apanhe o primeiro autocarro para X''). Nos dias de teste chegou a horas em 68\,\% das
+        viagens contra 63\,\% do melhor plano fixo, e permite dizer até quando ainda vale a pena sair.
 \end{enumerate}
 
 \subsection{Monitorização}
@@ -778,7 +910,8 @@ Efeito da chuva & Inconclusivo (poucas horas de chuva) & Planeamento em dias de 
   \item \textbf{Procura com tempos estimados:} correr o \AStar{} com os P50/P85 por troço e franja em vez do
         horário e comparar as rotas recomendadas.
   \item \textbf{ETS/SARIMA por troço} quando houver várias semanas; modelo autorregressivo comum a todos os troços.
-  \item \textbf{MDP} (Secção~\ref{sec:futuro}): re-planear em cada paragem conforme o atraso observado.
+  \item \textbf{POMDP:} acrescentar ao estado do MDP o que a app mostra sobre os próximos autocarros, para
+        decidir também com o atraso observado; e uma recompensa que penalize os minutos a pé.
 \end{itemize}
 
 \subsection{Dos dados}
@@ -801,6 +934,8 @@ Efeito da chuva & Inconclusivo (poucas horas de chuva) & Planeamento em dias de 
   \item Tempo chegada a chegada: o tempo parado na paragem não se separa do tempo em andamento.
   \item Feed com 60--85\,\% das viagens e sem atrasos acima de $\approx$30\,min.
   \item Simulação com plano fixo, tempo a pé determinístico e autocarros independentes entre si.
+  \item MDP sem o atraso observado dos próximos autocarros, com 128 amostras por ação (ligeiramente otimista
+        a escolher, por isso avaliado com amostras novas) e testado só com prazo às 9h00.
   \item Validação da simulação com 3 dias úteis de teste.
 \end{itemize}
 
@@ -823,32 +958,22 @@ Efeito da chuva & Inconclusivo (poucas horas de chuva) & Planeamento em dias de 
         a otimalidade com 2,5$\times$ menos nós.
   \item A cadeia de Markov não homogénea é justificada pelos resíduos; perde para um modelo contínuo em erro
         pontual (discretização), mas é interpretável e alimenta a simulação.
+  \item Decidir em cada paragem é melhor do que seguir um plano: a política MDP, resolvida exatamente por
+        \emph{backward induction}, chegou a horas em 68\,\% das viagens de teste contra 63\,\% do melhor
+        plano fixo, com probabilidades bem calibradas. Parte do ganho vem de andar mais a pé, por isso a
+        caminhada deve ser limitada.
 \end{enumerate}
 
-\subsection{Extensão: processo de decisão de Markov}
+\subsection{Trabalho futuro}
 
-Hoje o plano é fixo. Num MDP o passageiro decide em cada paragem: apanhar este autocarro, esperar ou ir a
-pé, conforme a hora e o que observa.
-
-\begin{table}[H]
-\centering\small
-\begin{tabularx}{\textwidth}{@{}l L@{}}
-\toprule
-Estado & (paragem, minuto); numa versão mais rica, também o estado de atraso do próximo autocarro (POMDP) \\
-Ações & Apanhar o próximo autocarro da linha $L$ e sair em $S$; esperar 1\,min; andar até uma paragem vizinha \\
-Transições & Da cadeia de Markov (hora de passagem no embarque e chegada à saída via $P^n$), discretizadas ao minuto \\
-Recompensa & 1 se chegar até ao prazo, 0 caso contrário: $V(s)$ é a probabilidade ótima de chegar a horas \\
-Resolução & \emph{Backward induction}: o tempo só avança, o grafo é acíclico e a solução é exata \\
-Dimensão & $\approx$800 paragens $\times$ 90 minutos $\approx$ 72 mil estados \\
-Avaliação & Política MDP vs.\ plano \AStar{} fixo vs.\ política flexível, no simulador e no \emph{replay} com dados reais \\
-\bottomrule
-\end{tabularx}
-\caption{Formulação da extensão MDP.}
-\end{table}
-
-O resultado seria uma \textbf{política} (``se às 8h40 estiveres na Rotunda da Estação, apanha a primeira
-linha que vá à Senhora-a-Branca'') em vez de um plano --- o que um passageiro real faz e o que um
-planeador de viagens deveria recomendar.
+\begin{itemize}
+  \item \textbf{POMDP:} o passageiro vê na app a previsão dos próximos autocarros; acrescentar essa
+        observação ao estado permitiria decidir com o atraso real em vez de só com a distribuição.
+  \item \textbf{Recompensa com custos:} penalizar minutos a pé e transbordos, e não só a probabilidade.
+  \item \textbf{Fim de tarde e mais dias:} testar o MDP com o prazo das 18h30, quando os atrasos são maiores,
+        e com mais semanas de recolha.
+  \item \textbf{Efeito do dia} comum a todos os autocarros, no simulador e no MDP.
+\end{itemize}
 
 % =====================================================================
 \appendix
@@ -868,7 +993,8 @@ planeador de viagens deveria recomendar.
 \texttt{src/markov.py} & Cadeia de Markov \\
 \texttt{src/simulacao.py} & Monte Carlo e \emph{replay} \\
 \texttt{src/desvios.py} & Troços, indicadores, ranking, séries para a STL \\
-\texttt{notebooks/01}--\texttt{07} & Rede; tempo real; procura; previsão; Markov; Monte Carlo; desvios e STL \\
+\texttt{src/mdp.py} & MDP: corredor, \emph{backward induction}, simulação e \emph{replay} da política \\
+\texttt{notebooks/01}--\texttt{08} & Rede; tempo real; procura; previsão; Markov; Monte Carlo; desvios e STL; MDP \\
 \bottomrule
 \end{tabularx}
 \end{table}
@@ -900,6 +1026,11 @@ R.~B.~Cleveland, W.~S.~Cleveland, J.~E.~McRae e I.~Terpenning.
 R.~J.~Hyndman e G.~Athanasopoulos.
 \newblock \emph{Forecasting: Principles and Practice}.
 \newblock 3.ª ed., OTexts, 2021.
+
+\bibitem{puterman}
+M.~L.~Puterman.
+\newblock \emph{Markov Decision Processes: Discrete Stochastic Dynamic Programming}.
+\newblock Wiley, 1994.
 
 \bibitem{brier}
 G.~W.~Brier.
