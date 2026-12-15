@@ -136,7 +136,7 @@ class Simulador:
             v = np.sort(np.concatenate([x for (gg, ff, ee), x in self.m.valores.items() if ee == e]))
         return v[np.minimum((u * len(v)).astype(int), len(v) - 1)]
 
-    def _atrasos_viagem(self, g, hora_dep, sb, sa, n, rng):
+    def _atrasos_viagem(self, g, hora_dep, sb, sa, n, rng, trip=None):
         """Sorteia (atraso no embarque, atraso na saída) de um autocarro, para n réplicas."""
         f = franja_de(hora_dep / 60)
         ini = self.m.inicial.get((g, f, int(min(sb // 10, 4))))
@@ -176,7 +176,7 @@ class Simulador:
             dep = np.empty((n, len(sel)))
             arr = np.empty((n, len(sel)))
             for c, (h_dep, h_arr, trip, sb, sa) in enumerate(sel):
-                d_b, d_a = self._atrasos_viagem(grupo, h_dep, sb, sa, n, rng)
+                d_b, d_a = self._atrasos_viagem(grupo, h_dep, sb, sa, n, rng, trip=trip)
                 dep[:, c] = h_dep + d_b
                 # o percurso dentro do autocarro nunca demora menos de metade do programado
                 arr[:, c] = np.maximum(h_arr + d_a, dep[:, c] + 0.5 * (h_arr - h_dep))

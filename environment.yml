@@ -9,6 +9,9 @@ dependencies:
   - folium>=0.15
   - scipy>=1.10
   - statsmodels>=0.14
+  - scikit-learn>=1.3
+  - streamlit>=1.45
+  - pydeck>=0.8
   - nbformat
   - protobuf
   - jupyter

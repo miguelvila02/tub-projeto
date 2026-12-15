@@ -83,7 +83,8 @@ probabilidade elevada} na rede dos Transportes Urbanos de Braga (TUB). Para resp
 recolheram-se automaticamente os dados de tempo real dos TUB durante 19 dias (25/11 a 13/12/2026;
 276\,095 passagens de autocarros por paragens, 65 linhas) e combinaram-se três técnicas de
 Inteligência Artificial: procura informada (\AStar), cadeias de Markov e simulação de Monte Carlo,
-e, por fim, um processo de decisão de Markov (MDP) que decide em cada paragem.
+um processo de decisão de Markov (MDP) que decide em cada paragem e, por fim, modelos que
+\emph{aprendem} a prever atrasos e comportamentos desviantes.
 
 \begin{itemize}
   \item \textbf{O horário é otimista.} Em 487 planos de viagem gerados pelo \AStar{} e repetidos com os
@@ -98,6 +99,13 @@ e, por fim, um processo de decisão de Markov (MDP) que decide em cada paragem.
         \destaque{68\,\%} das viagens de teste com os atrasos reais, contra 63\,\% do melhor plano fixo
         do \AStar{} (diferença significativa, $p \approx 0{,}002$). Para chegar à UCP às 9h00 com 90\,\% de
         probabilidade, pode sair-se da Nova Estação às 8h40 em vez das 8h32.
+  \item \textbf{Aprender com os dados melhora a previsão.} Um modelo de \emph{gradient boosting} prevê o
+        atraso de um autocarro daqui a 20 paragens com um erro de \destaque{2,2\,min}, metade do da cadeia de
+        Markov (4,9) e do AR(1) (4,3), porque aprende em que partes das rotas o autocarro recupera ou perde
+        tempo. Também ordena as passagens por risco de serem desviantes: os 10\,\% de maior risco contêm
+        41\,\% das desviantes. Dados sintéticos não melhoraram nenhum modelo. Usado para \emph{gerar} os
+        atrasos da simulação, o modelo aprendido dá distribuições muito mais realistas do que a Markov e um
+        MDP que chega a horas mais vezes (68\,\% contra 65\,\%, $p \approx 0{,}01$).
   \item \textbf{Os atrasos têm hora marcada.} Nos dias úteis o atraso mediano passa de cerca de
         $+3$\,min de manhã para \destaque{$+15$\,min entre as 17h30 e as 18h30}; aos fins de semana e
         feriados a rede anda a horas. O padrão repete-se todos os dias (força da sazonalidade diária
@@ -149,6 +157,8 @@ uma probabilidade elevada (por exemplo, 90\,\% ou 95\,\%)?
         atrasos reais.
   \item Passar de um plano fixo a uma política que decide em cada paragem (processo de decisão de
         Markov) e medir o ganho com os atrasos reais.
+  \item Avaliar se modelos que aprendem a partir dos dados (\emph{gradient boosting}, \emph{random forest},
+        regressões, \emph{Isolation Forest}) preveem melhor e detetam comportamentos desviantes.
   \item Traduzir os resultados em informação útil para os TUB (apoio à decisão).
 \end{enumerate}
 
@@ -166,6 +176,7 @@ Procura não informada e informada & Custo uniforme, \AStar, \AStar{} pesado, gu
 Cadeias de Markov & Estados de atraso, estimação de $P$, $P^n$, distribuição estacionária, tempos de primeira passagem, teste de ordem (Secção~\ref{sec:markov}) \\
 Raciocínio sob incerteza & Simulação de Monte Carlo, probabilidades calibradas (Secção~\ref{sec:mc}) \\
 Decisões sequenciais (MDP) & Estado, ações, equação de Bellman, \emph{backward induction}, política ótima (Secção~\ref{sec:mdp}) \\
+Agentes que aprendem & Aprendizagem supervisionada (regressão e classificação) e não supervisionada (deteção de anomalias), com validação cronológica (Secção~\ref{sec:ml}) \\
 \bottomrule
 \end{tabularx}
 \end{table}
@@ -764,6 +775,235 @@ MDP (caminhada livre) & 72\,\% & 62\,\% & 76\,\% & 70\,\% & 72\,\% & 0,051 \\
 \end{itemize}
 
 % =====================================================================
+\section{Aprendizagem automática: prever atrasos e detetar desvios}
+\label{sec:ml}
+% =====================================================================
+
+Os modelos anteriores foram construídos a partir dos dados, mas com uma forma fixada à mão (médias por
+franja, 4 estados de atraso). Aqui o agente \textbf{aprende} a função de previsão a partir dos exemplos.
+O protocolo é o mesmo: treino até 8/12, teste de 9 a 13/12, divisão cronológica.
+
+\subsection{Dados e variáveis}
+
+Cada linha é a passagem de um autocarro num troço (148\,714 de treino, 71\,926 de teste). As variáveis
+dividem-se em três grupos, todos disponíveis no momento da previsão:
+\begin{itemize}
+  \item \textbf{calendário}: minuto do dia, dia da semana, tipo de dia, franja, chuva e temperatura;
+  \item \textbf{histórico}: desvio médio por troço (ou paragem) $\times$ franja e por linha $\times$ franja
+        (\emph{target encoding}), aprendido só no treino e, nas linhas de treino, sem o próprio dia
+        (\emph{leave-one-day-out}), para o modelo não ver a resposta;
+  \item \textbf{tempo real}: atraso do autocarro agora, desvio nos troços anteriores da mesma viagem,
+        desvio no mesmo troço pelos autocarros que o acabaram de fazer, atraso recente da rede e da linha.
+\end{itemize}
+
+\subsection{Previsão do atraso e do desvio}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.82\linewidth]{ml_previsao_n_paragens.png}
+\caption{Erro da previsão do atraso daqui a $n$ paragens, nos mesmos pares e dias de teste da Secção~\ref{sec:markov}.}
+\label{fig:ml_n}
+\end{figure}
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+MAE (min), atraso daqui a $n$ paragens & $n=1$ & $n=5$ & $n=10$ & $n=20$ \\
+\midrule
+Persistência (o atraso fica igual) & 0,69 & 2,19 & 3,51 & 4,84 \\
+Markov não homogénea & 2,50 & 3,26 & 4,11 & 4,90 \\
+AR(1) & 0,67 & 2,05 & 3,21 & 4,29 \\
+\emph{Gradient boosting}, só atraso e hora & 0,64 & 1,89 & 2,94 & 3,86 \\
+\textbf{\emph{Gradient boosting}, todas as variáveis} & \textbf{0,44} & \textbf{1,04} & \textbf{1,57} & \textbf{2,21} \\
+\bottomrule
+\end{tabular}
+\caption{Previsão do atraso a várias paragens (dias de teste).}
+\end{table}
+
+\begin{itemize}
+  \item A 20 paragens o \emph{gradient boosting} erra \textbf{metade} do AR(1) e da Markov. O ganho não vem
+        do algoritmo: só com o atraso e a hora fica perto do AR(1). Vem de saber \textbf{onde} o autocarro
+        está: o histórico da paragem e o tempo que o horário dá até ao destino são as variáveis mais
+        importantes (Figura~\ref{fig:ml_imp}). A cadeia de Markov trata todas as paragens da mesma forma.
+  \item No \textbf{desvio de cada passagem num troço}, o ganho é pequeno: 24,2\,s contra 25,9\,s da mediana
+        histórica do troço $\times$ franja e 40,7\,s do horário ($-7\,\%$). O resto é ruído de medição e
+        variação entre viagens. A regressão linear (27,6\,s) fica atrás da mediana; o \emph{random forest}
+        (24,9\,s) perto do \emph{gradient boosting}.
+  \item Os \textbf{intervalos a 80\,\%} aprendidos por regressão de quantis cobrem 78\,\% das passagens, contra
+        71\,\% dos percentis históricos, com a mesma largura.
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{ml_importancia.png}
+\caption{Importância das variáveis por permutação: aumento do erro quando cada variável é baralhada.}
+\label{fig:ml_imp}
+\end{figure}
+
+\subsection{Comportamentos desviantes}
+
+Uma passagem é \textbf{desviante} se o desvio passa a mediana $+\,3\cdot$MAD do troço na franja (o limiar
+robusto da Secção~\ref{sec:desvios}, aprendido no treino); são cerca de 4\,\% das passagens. O modelo dá,
+antes de o autocarro entrar no troço, a probabilidade de a passagem ser desviante.
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Modelo & AUC & AP & Desviantes nos 10\,\% de maior risco \\
+\midrule
+Frequência histórica (troço $\times$ franja) & 0,70 & 0,13 & 32\,\% \\
+Regressão logística & 0,66 & 0,08 & 23\,\% \\
+\emph{Random forest} & 0,75 & 0,15 & 36\,\% \\
+\emph{Gradient boosting}, só calendário e histórico & 0,71 & 0,15 & 33\,\% \\
+\textbf{\emph{Gradient boosting}, com tempo real} & \textbf{0,77} & \textbf{0,20} & \textbf{41\,\%} \\
+\bottomrule
+\end{tabular}
+\caption{Previsão de passagens desviantes (AP: área sob a curva precisão--recall; o acaso daria 0,04).}
+\end{table}
+
+Prever incidentes raros é difícil, mas dá para \textbf{ordenar} as passagens por risco, e aqui a
+informação em tempo real conta: um autocarro que já perdeu tempo nos troços anteriores, ou um troço em que
+os últimos autocarros demoraram, sinaliza o próximo desvio. A regressão logística, linear, não chega.
+
+Sem etiquetas, uma \textbf{Isolation Forest} sobre as meias horas da rede (desvio médio, P90, \% de
+desviantes e atraso mediano, descontado o normal de cada meia hora) marca como mais anómala a de 7/12 às
+18h30 e volta a marcar a tarde de 3/12 --- os mesmos episódios dos resíduos da STL. Acrescenta uma pista:
+as tardes dos \textbf{feriados} (1/12 e 8/12) afastam-se dos domingos com que estão agrupadas.
+
+\subsection{Dados sintéticos}
+
+Testou-se aumentar o treino com dados artificiais: cópias com ruído, pontos sorteados a partir de grupos
+\emph{k-means} e, para a classe rara, SMOTE. Avaliados só nos dados reais de teste, \textbf{nenhum ajudou}:
+o erro do desvio por troço passou de 24,2 para 24,3--24,6\,s, o do atraso a 20 paragens de 2,21 para
+2,24--2,30\,min, e o SMOTE baixou a AP de 0,20 para 0,12. Treinar só com sintéticos piora bastante
+(29,6\,s e 3,0\,min). Um gerador ajustado aos dados reais não traz informação nova; o que limita os modelos
+é o número de \emph{dias} diferentes (19), e nenhum gerador inventa dias com incidentes, chuva forte ou
+época escolar que nunca foram observados.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{ml_dados_sinteticos.png}
+\caption{Efeito dos dados sintéticos no treino, avaliado nos dados reais de teste.}
+\end{figure}
+
+% =====================================================================
+\section{Simulação com atrasos aprendidos}
+\label{sec:gerador}
+% =====================================================================
+
+A cadeia de Markov gera os atrasos da simulação e do MDP com uma matriz igual para todas as paragens. A
+Secção~\ref{sec:ml} mostrou que saber onde o autocarro está reduz o erro para metade. Aqui esse conhecimento
+passa para a simulação: um \textbf{gerador aprendido} sorteia o atraso ao embarcar e a variação do atraso até
+à paragem de saída a partir de distribuições aprendidas por regressão de quantis (11 quantis, de 2\,\% a
+98\,\%). As variáveis são a paragem, a linha, a hora, o tipo de dia, a posição na viagem e, na variação, o
+atraso ao embarcar, o número de paragens e o tempo planeado. Só entram variáveis conhecidas antes da
+viagem. O simulador mantém a mesma interface, por isso a simulação, o \emph{replay} e o MDP funcionam sem
+alterações.
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+ & \multicolumn{2}{c}{CRPS (min)} & \multicolumn{2}{c}{Cobertura do intervalo a 80\,\%} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+O que se sorteia & Markov & Aprendido & Markov & Aprendido \\
+\midrule
+Atraso ao embarcar & 3,93 & \textbf{2,90} & 80\,\% & 74\,\% \\
+Atraso 1 paragem depois & 1,72 & \textbf{0,34} & 83\,\% & 80\,\% \\
+Atraso 5 paragens depois & 2,33 & \textbf{0,82} & 85\,\% & 80\,\% \\
+Atraso 10 paragens depois & 3,82 & \textbf{1,91} & 74\,\% & 77\,\% \\
+Atraso 20 paragens depois & 3,65 & \textbf{1,91} & 74\,\% & 76\,\% \\
+\bottomrule
+\end{tabular}
+\caption{Realismo das distribuições geradas, contra os atrasos reais dos dias de teste (CRPS: erro médio da distribuição; menor é melhor).}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.82\linewidth]{gerador_realismo.png}
+\caption{CRPS dos dois geradores nos dias de teste.}
+\end{figure}
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+ & Prevista & Real & Brier \\
+\midrule
+\multicolumn{4}{@{}l}{\emph{Monte Carlo, 487 planos (801 desfechos comparáveis)}} \\
+Horário & 85\,\% & 64\,\% & 0,217 \\
+Monte Carlo + Markov & 65\,\% & 64\,\% & 0,097 \\
+\textbf{Monte Carlo + gerador aprendido} & 63\,\% & 64\,\% & \textbf{0,090} \\
+\midrule
+\multicolumn{4}{@{}l}{\emph{MDP com $\le$ 10\,min a pé (574 desfechos)}} \\
+\AStar{} flexível & 61\,\% & 61\,\% & 0,101 \\
+MDP + Markov & 67\,\% & 65\,\% & 0,073 \\
+\textbf{MDP + gerador aprendido} & 69\,\% & \textbf{68\,\%} & \textbf{0,072} \\
+\bottomrule
+\end{tabular}
+\caption{Simulação e MDP com os dois geradores, validados com os atrasos reais dos dias de teste.}
+\end{table}
+
+\begin{itemize}
+  \item As distribuições do gerador aprendido ficam \textbf{muito mais perto da realidade}: o CRPS desce um quarto
+        no embarque e para metade ao longo da viagem. São um pouco estreitas no embarque (cobertura de 74\,\%),
+        porque os 11 quantis cortam as caudas.
+  \item Na \textbf{simulação de Monte Carlo}, o ganho é pequeno e não uniforme: Brier de 0,097 para 0,090 nos desfechos
+        comparáveis; com todos os desfechos, melhora de manhã (0,100 $\rightarrow$ 0,098) e fica ligeiramente pior ao
+        fim da tarde (0,139 $\rightarrow$ 0,142). No exemplo da UCP a última saída segura continua a ser 8h32. O que
+        decide se uma rota resulta é sobretudo o \textbf{efeito do dia} comum a todos os autocarros, que nenhum dos
+        geradores modela.
+  \item No \textbf{MDP}, o gerador aprendido leva a decisões melhores: 67,8\,\% de chegadas a horas contra 65,2\,\%;
+        viagem a viagem ganha 24 e perde 9 ($p \approx 0{,}01$). A política escolhe troços mais fiáveis porque sabe que
+        linhas e paragens costumam atrasar mais.
+\end{itemize}
+
+% =====================================================================
+\section{Dashboard: corrigir a informação ao passageiro}
+\label{sec:dashboard}
+% =====================================================================
+
+Para pôr os modelos ao serviço do passageiro, construí uma dashboard (Streamlit, \texttt{dashboard/app.py}).
+A pessoa indica a paragem onde está, o destino, a hora, o autocarro de que está à espera e, se quiser, um
+prazo e o atraso anunciado desse autocarro. A dashboard:
+\begin{itemize}
+  \item gera as \textbf{opções}: o melhor caminho que começa pelo autocarro de que está à espera, um por cada
+        outra linha que parte da paragem nos próximos 40\,min (A* com a primeira ação fixada) e o melhor caminho
+        sem restrições;
+  \item avalia cada opção com \textbf{3000 simulações} com o gerador aprendido (Secção~\ref{sec:gerador}), já
+        com o atraso anunciado;
+  \item dá um \textbf{veredito}: ``está no melhor caminho'' ou ``compensa mudar'', só quando a alternativa chega
+        claramente antes (pelo menos 2\,min na mediana ou mais 5 pontos de probabilidade de chegar a horas) e chega
+        antes em mais de metade das simulações;
+  \item mostra o \textbf{horário ao lado do realista} e permite comparar duas opções: a probabilidade de uma chegar
+        \textbf{pelo menos $x$ minutos antes} da outra;
+  \item opcionalmente, mostra a decisão ótima paragem a paragem (MDP).
+\end{itemize}
+
+\paragraph{Ligação ao tempo real.} A dashboard lê o feed GTFS-Realtime dos TUB (\texttt{src/tempo\_real.py}),
+no máximo de 30 em 30\,s. Para cada autocarro já em circulação, o atraso previsto pelo feed em cada paragem
+substitui o sorteio do gerador (também na paragem de transbordo); um autocarro que já passou na paragem deixa de
+contar; os que ainda não partiram continuam a ser sorteados. A lista de linhas mostra a previsão ao vivo e o
+passageiro pode corrigi-la se o painel da paragem disser outra coisa. Sem ligação, o mesmo código repete um
+instante gravado da recolha. No exemplo de 10/12 às 8h20 (77 autocarros no feed), a linha 2 ia com 13\,min de
+atraso: com o feed, a probabilidade de chegar a horas por ela cai de 90\,\% para 65\,\% e a dashboard passa a
+recomendar ir a pé até à Rotunda Estação III e apanhar a linha 33 (100\,\% nas simulações).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.9\linewidth]{dashboard_exemplo.png}
+\caption{Nova Estação $\rightarrow$ UCP às 8h20, prazo 9h00, à espera da linha 95: o horário diz que chega às 8h45,
+mas o realista é 9h04 e só chega a horas em 29\,\% dos casos. Compensa apanhar a linha 2 às 8h22 e depois a 87:
+chega em média 18\,min mais cedo e a probabilidade de chegar a horas sobe para 90\,\%.}
+\end{figure}
+
+No mesmo exemplo, quem espera pela linha 2 recebe ``está no melhor caminho'' (90\,\%); se o painel anunciar
+10\,min de atraso na linha 2, a dashboard passa a recomendar a linha 501 às 8h26 (86\,\% contra 78\,\%). É a
+resposta à pergunta de partida, em forma de informação útil: não só ``a que horas passa'', mas ``o que devo fazer''.
+
+% =====================================================================
 \section{Discussão: onde ganha cada abordagem}
 \label{sec:discussao}
 % =====================================================================
@@ -779,6 +1019,8 @@ Cadeia de Markov (Secção~\ref{sec:markov}) & Interpretação (persistência, r
 Procura \AStar{} (Secção~\ref{sec:procura}) & Encontrar rapidamente o plano ótimo segundo o horário & Ignora a incerteza; o plano mais rápido pode ser frágil \\
 \AStar{} + Markov + Monte Carlo (Secção~\ref{sec:mc}) & Responde diretamente à pergunta (probabilidade de chegar a horas), bem calibrada, para qualquer plano & Plano fixo; atrasos de autocarros diferentes sorteados como independentes \\
 MDP (Secção~\ref{sec:mdp}) & Decide em cada paragem; chega a horas mais vezes do que o melhor plano fixo; a função valor diz onde ainda é seguro estar & Tende a andar mais a pé; não usa o que a app mostra sobre os próximos autocarros; mais pesado de calcular (segundos por destino) \\
+Aprendizagem automática (Secção~\ref{sec:ml}) & Erro pontual (metade do da Markov a 20 paragens); intervalos calibrados; ordenar passagens por risco & Menos interpretável; precisa de histórico por troço e paragem \\
+Gerador aprendido (Secção~\ref{sec:gerador}) & Distribuições realistas para simular; MDP que chega a horas mais vezes & Não modela o efeito do dia; caudas cortadas; mais lento a preparar \\
 \bottomrule
 \end{tabularx}
 \caption{Pontos fortes e fracos de cada abordagem.}
@@ -788,7 +1030,11 @@ As abordagens não competem: as séries temporais \emph{diagnosticam} (onde e qu
 \emph{validam} a cadeia (os resíduos da Markov homogénea têm sazonalidade, o que justifica a não
 homogénea); a cadeia \emph{modela} a incerteza; a procura e a simulação \emph{avaliam} planos; o MDP
 \emph{decide} pelo caminho, usando a cadeia como modelo de transição. A diferença de
-erro entre a Markov e o AR(1) deve-se à discretização em estados, não a uma falha da cadeia.
+erro entre a Markov e o AR(1) deve-se à discretização em estados, não a uma falha da cadeia; a diferença
+maior para o \emph{gradient boosting} deve-se a a cadeia ser igual em todas as paragens. Usado para gerar os
+atrasos da simulação (Secção~\ref{sec:gerador}), o modelo aprendido melhora sobretudo as \emph{decisões} do MDP;
+a qualidade das probabilidades de rota quase não muda, porque o que falta às duas abordagens é a dependência
+entre autocarros no mesmo dia.
 
 % =====================================================================
 \section{Informação de valor captada pelo projeto}
@@ -811,6 +1057,7 @@ Perfil horário e STL & Pico às 17h00--17h30, padrão repetido todos os dias, t
 Matrizes de Markov por franja & Probabilidade de um atraso persistir; 158 paragens para recuperar de atraso grave na ponta da tarde & Pontos de regulação: onde vale a pena ``acertar'' o horário a meio da linha \\[0.3em]
 Erro das previsões da app por antecedência e franja & Erro típico de 2\,min a 20--30\,min; viés de $-2{,}3$\,min na ponta da tarde & Corrigir o viés das previsões ao passageiro \\[0.3em]
 Fiabilidade dos transbordos (Monte Carlo) & Planos com 2 autocarros chegam a horas em 50\,\% (o horário promete 86\,\%) & Coordenar horários nos nós de transbordo; informar o passageiro \\[0.3em]
+Risco de passagem desviante (modelo aprendido) & Probabilidade, antes de o autocarro entrar no troço, de o desvio ser invulgar; os 10\,\% de maior risco contêm 41\,\% das desviantes & Dirigir a regulação em tempo real e avisar os passageiros das ligações em risco \\[0.3em]
 Função valor do MDP $V(p, t)$ & Para cada paragem e minuto, a probabilidade de ainda chegar a horas e a melhor ação & Avisos e recomendações ao passageiro por paragem (``daqui ainda chega se apanhar o primeiro autocarro para X'') \\[0.3em]
 Folga necessária por origem, destino e prazo & Ex.: sair 17\,min antes do que o horário indica para ter 90\,\% de chegar às 9h00 à UCP & Informação ao passageiro (``para chegar com segurança, saia até\ldots'') \\[0.3em]
 Cobertura do feed (60--85\,\% das viagens) e teto de 30\,min & Lacunas do sistema de acompanhamento & Melhorar a qualidade do próprio feed GTFS-RT \\
@@ -854,11 +1101,14 @@ Cobertura do feed (60--85\,\% das viagens) e teto de 30\,min & Lacunas do sistem
 
 \begin{enumerate}[resume]
   \item \textbf{Corrigir o viés das previsões} da app por franja e antecedência (por exemplo, $+2$\,min na
-        ponta da tarde para previsões a mais de 20\,min).
+        ponta da tarde para previsões a mais de 20\,min), ou substituí-las por um modelo aprendido que
+        use a paragem e o tempo planeado até ao destino (erro de 2,2\,min a 20 paragens).
   \item \textbf{Mostrar a fiabilidade}, não só a hora: ``saída às 8h32 --- 90\,\% de chegar a horas''. O
         simulador deste projeto calcula esse número para qualquer origem, destino e prazo.
   \item \textbf{Recomendar a política flexível}: em corredores servidos por várias linhas, indicar ``qualquer
         destas linhas serve'' aumenta muito a probabilidade de chegar a horas.
+  \item \textbf{Dashboard ao passageiro} (Secção~\ref{sec:dashboard}): dizer na paragem se compensa esperar pelo
+        autocarro ou apanhar outro, com a probabilidade de chegar a horas em vez de uma só hora.
   \item \textbf{Recomendar decisões, não só rotas}: a política MDP dá, para cada paragem e minuto, a melhor
         ação (``apanhe o primeiro autocarro para X''). Nos dias de teste chegou a horas em 68\,\% das
         viagens contra 63\,\% do melhor plano fixo, e permite dizer até quando ainda vale a pena sair.
@@ -870,6 +1120,8 @@ Cobertura do feed (60--85\,\% das viagens) e teto de 30\,min & Lacunas do sistem
   \item \textbf{Painel contínuo} com os indicadores deste relatório (atraso por linha e hora, ranking de
         troços com persistência, anomalias da STL), atualizado diariamente a partir do feed --- o mesmo
         processo de recolha já está automatizado.
+  \item \textbf{Alertas de risco}: o classificador de passagens desviantes, alimentado pelo feed, ordena as
+        passagens em curso por risco, para a regulação olhar primeiro para as mais prováveis.
 \end{enumerate}
 
 % =====================================================================
@@ -912,6 +1164,8 @@ Efeito da chuva & Inconclusivo (poucas horas de chuva) & Planeamento em dias de 
   \item \textbf{ETS/SARIMA por troço} quando houver várias semanas; modelo autorregressivo comum a todos os troços.
   \item \textbf{POMDP:} acrescentar ao estado do MDP o que a app mostra sobre os próximos autocarros, para
         decidir também com o atraso observado; e uma recompensa que penalize os minutos a pé.
+  \item \textbf{Efeito do dia na simulação:} sortear primeiro um ``tipo de dia'' do histórico e deslocar todos os
+        atrasos em conjunto, a peça que falta tanto à Markov como ao gerador aprendido.
 \end{itemize}
 
 \subsection{Dos dados}
@@ -937,6 +1191,10 @@ Efeito da chuva & Inconclusivo (poucas horas de chuva) & Planeamento em dias de 
   \item MDP sem o atraso observado dos próximos autocarros, com 128 amostras por ação (ligeiramente otimista
         a escolher, por isso avaliado com amostras novas) e testado só com prazo às 9h00.
   \item Validação da simulação com 3 dias úteis de teste.
+  \item Modelos aprendidos com hiperparâmetros fixos (sem afinação fina, para não sobreajustar ao teste) e
+        avaliados em 5 dias; troços ou paragens sem histórico ficam com a média global.
+  \item O gerador aprendido corta as caudas das distribuições (11 quantis) e, como a Markov, trata os autocarros
+        como independentes.
 \end{itemize}
 
 % =====================================================================
@@ -962,6 +1220,12 @@ Efeito da chuva & Inconclusivo (poucas horas de chuva) & Planeamento em dias de 
         \emph{backward induction}, chegou a horas em 68\,\% das viagens de teste contra 63\,\% do melhor
         plano fixo, com probabilidades bem calibradas. Parte do ganho vem de andar mais a pé, por isso a
         caminhada deve ser limitada.
+  \item Aprender a partir dos dados reduz para metade o erro da previsão a várias paragens, porque o modelo
+        aprende onde nas rotas se ganha e perde tempo; no desvio de um troço curto o ganho é pequeno, e os
+        comportamentos desviantes preveem-se só em parte. Dados sintéticos não ajudam: faltam dias, não linhas.
+  \item Gerar os atrasos da simulação com o modelo aprendido torna as distribuições muito mais realistas e melhora as
+        decisões do MDP (68\,\% contra 65\,\% de chegadas a horas); as probabilidades de rota quase não mudam,
+        porque o que mais pesa é o efeito do dia comum a todos os autocarros.
 \end{enumerate}
 
 \subsection{Trabalho futuro}
@@ -994,13 +1258,16 @@ Efeito da chuva & Inconclusivo (poucas horas de chuva) & Planeamento em dias de 
 \texttt{src/simulacao.py} & Monte Carlo e \emph{replay} \\
 \texttt{src/desvios.py} & Troços, indicadores, ranking, séries para a STL \\
 \texttt{src/mdp.py} & MDP: corredor, \emph{backward induction}, simulação e \emph{replay} da política \\
-\texttt{notebooks/01}--\texttt{08} & Rede; tempo real; procura; previsão; Markov; Monte Carlo; desvios e STL; MDP \\
+\texttt{src/aprendizagem.py} & Variáveis para aprendizagem, \emph{target encoding} sem batota, dados sintéticos \\
+\texttt{src/gerador.py} & Gerador de atrasos aprendido e simulador que o usa \\
+\texttt{src/assistente.py}, \texttt{dashboard/app.py} & Dashboard ao passageiro: opções, simulação, veredito, comparação \\
+\texttt{notebooks/01}--\texttt{11} & Rede; tempo real; procura; previsão; Markov; Monte Carlo; desvios e STL; MDP; aprendizagem; simulação com atrasos aprendidos; conclusões \\
 \bottomrule
 \end{tabularx}
 \end{table}
 
 % =====================================================================
-\begin{thebibliography}{9}
+\begin{thebibliography}{99}
 
 \bibitem{aima}
 S.~Russell e P.~Norvig.
@@ -1031,6 +1298,26 @@ R.~J.~Hyndman e G.~Athanasopoulos.
 M.~L.~Puterman.
 \newblock \emph{Markov Decision Processes: Discrete Stochastic Dynamic Programming}.
 \newblock Wiley, 1994.
+
+\bibitem{friedman}
+J.~H.~Friedman.
+\newblock Greedy function approximation: a gradient boosting machine.
+\newblock \emph{Annals of Statistics}, 29(5):1189--1232, 2001.
+
+\bibitem{breiman}
+L.~Breiman.
+\newblock Random forests.
+\newblock \emph{Machine Learning}, 45:5--32, 2001.
+
+\bibitem{isoforest}
+F.~T.~Liu, K.~M.~Ting e Z.-H.~Zhou.
+\newblock Isolation forest.
+\newblock \emph{Proc.\ IEEE ICDM}, 413--422, 2008.
+
+\bibitem{gneiting}
+T.~Gneiting e A.~E.~Raftery.
+\newblock Strictly proper scoring rules, prediction, and estimation.
+\newblock \emph{Journal of the American Statistical Association}, 102(477):359--378, 2007.
 
 \bibitem{brier}
 G.~W.~Brier.

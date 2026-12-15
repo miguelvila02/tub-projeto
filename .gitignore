@@ -35,3 +35,5 @@ Thumbs.db
 
 # Tempo
 dados/meteo/
+# modelo do gerador guardado pela dashboard (grande; volta a ser criado)
+resultados/modelos/

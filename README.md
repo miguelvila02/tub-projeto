@@ -1,6 +1,6 @@
 # Chegar a horas em Braga
 
-**Procura informada, cadeias de Markov, simulação de Monte Carlo e decisão sequencial (MDP) na rede dos TUB**
+**Procura informada, cadeias de Markov, simulação de Monte Carlo, decisão sequencial (MDP) e aprendizagem automática na rede dos TUB**
 
 Projeto de valorização da unidade curricular de Inteligência Artificial
 (Licenciatura em Ciência de Dados Aplicada, Universidade Católica Portuguesa — Braga, 2026/27).
@@ -20,6 +20,7 @@ e combina várias técnicas de IA para responder à pergunta com uma probabilida
 | Cadeia de Markov | Como é que um atraso se propaga ao longo da viagem? |
 | Simulação de Monte Carlo | Com que probabilidade chego a horas? |
 | Processo de decisão de Markov (MDP) | O que devo fazer em cada paragem para maximizar essa probabilidade? |
+| Aprendizagem automática | Consigo prever atrasos e passagens desviantes com mais precisão, aprendendo com os dados? |
 
 ---
 
@@ -42,6 +43,13 @@ Os modelos foram estimados com os dias até 8/12 e avaliados com os dias de 9 a 
   apanhar o primeiro autocarro que sirva) chegou a horas em **68 %** das viagens de teste, contra
   63 % do melhor plano fixo do A\* (p ≈ 0,002). No exemplo da UCP, a última saída com 90 % passa
   das 8h32 para as **8h40**.
+- **Aprender com os dados reduz o erro para metade.** Um modelo de gradient boosting prevê o atraso
+  de um autocarro daqui a 20 paragens com erro de **2,2 min**, contra 4,3 do AR(1) e 4,9 da cadeia de
+  Markov, porque aprende onde nas rotas se ganha e perde tempo. Os 10 % de passagens com maior risco
+  contêm 41 % das desviantes. Dados sintéticos (ruído, k-means, SMOTE) não melhoraram nenhum modelo.
+- **Simular com atrasos aprendidos.** Um gerador de atrasos por regressão de quantis substitui a
+  cadeia de Markov na simulação: as distribuições ficam muito mais realistas (CRPS para metade), o
+  Monte Carlo melhora pouco (Brier 0,097 → 0,090) e o MDP chega a horas mais vezes (68 % contra 65 %).
 
 O relatório completo está em [`relatorio/relatorio_final.tex`](relatorio/relatorio_final.tex).
 
@@ -67,7 +75,12 @@ tub-projeto/
 │   ├── markov.py                   # cadeia de Markov dos atrasos
 │   ├── simulacao.py                # simulação de Monte Carlo das rotas e replay com dados reais
 │   ├── mdp.py                      # MDP: política ótima por backward induction, simulação e replay
+│   ├── aprendizagem.py             # variáveis para aprendizagem, target encoding sem batota, dados sintéticos
+│   ├── gerador.py                  # gerador de atrasos aprendido (quantis) e simulador que o usa
+│   ├── assistente.py               # lógica da dashboard: opções, simulação, veredito, comparação
+│   ├── tempo_real.py               # leitura do feed GTFS-Realtime ao vivo (ou de um ficheiro gravado)
 │   └── estilo.py                   # cores e estilo comuns dos gráficos
+├── dashboard/app.py                # dashboard "Chego a horas?" (Streamlit)
 ├── notebooks/                      # análise, por ordem (ver abaixo)
 ├── dados/                          # GTFS, tempo real e meteorologia (os brutos não vão para o git)
 ├── resultados/                     # tabelas produzidas pelos scripts e notebooks
@@ -87,8 +100,11 @@ tub-projeto/
 | `06_monte_carlo` | Probabilidade de chegar a horas, folga necessária, transbordos, rota robusta, validação (Brier) |
 | `07_desvios_stl` | Desvios por troço, classificação, ranking com IC, mapa, decomposição STL, tempos recomendados |
 | `08_mdp` | Processo de decisão de Markov: formulação, política ótima, mapa da função valor, caminhada, validação com os atrasos reais |
+| `09_aprendizagem` | Gradient boosting, random forest e regressões para prever atrasos e desvios; deteção de passagens desviantes; Isolation Forest; experiência com dados sintéticos |
+| `10_simulacao_aprendida` | Monte Carlo e MDP com o gerador de atrasos aprendido: realismo (CRPS), validação com os atrasos reais |
+| `11_conclusoes` | Síntese: respostas às perguntas do projeto, painel de resultados, o que cada técnica deu, sugestões aos TUB |
 
-Os notebooks 02 e 04 a 08 usam `dados/gtfs_rt/processados/passagens.csv`. As figuras ficam em
+Os notebooks 02 e 04 a 11 usam `dados/gtfs_rt/processados/passagens.csv`. As figuras ficam em
 `figuras/` e são usadas pelo relatório.
 
 ---
@@ -182,7 +198,7 @@ Gera em `dados/gtfs_rt/processados/`:
 
 ```bash
 python src/experiencias_procura.py     # comparação dos algoritmos (resultados/ e figuras/eixo_w.png)
-jupyter lab notebooks/                 # correr os notebooks 01 a 08 por ordem
+jupyter lab notebooks/                 # correr os notebooks 01 a 11 por ordem
 ```
 
 ### 5. Relatório
@@ -195,6 +211,38 @@ pdflatex relatorio_final.tex && pdflatex relatorio_final.tex
 As figuras são lidas de `../figuras/`, por isso os notebooks têm de ter sido corridos antes.
 
 ---
+
+## Dashboard: "Chego a horas?"
+
+Uma dashboard para o passageiro que está numa paragem à espera de um autocarro:
+
+- diz se **já está no melhor caminho** ou se **compensa apanhar outro** (e depois outro) para chegar
+  primeiro, com o ganho em minutos e em probabilidade de chegar a horas;
+- mostra o que o **horário diz** ao lado do que é **realista** (chegada mais provável, intervalo a 80 %,
+  probabilidade de chegar até ao prazo);
+- liga-se ao **feed em tempo real dos TUB**: os autocarros já a caminho entram com o atraso que o feed
+  prevê (também nas paragens de transbordo) e os que já passaram deixam de contar; a lista de linhas mostra
+  a previsão ao vivo (ex.: "8h22 · ao vivo +13 min (8h35)");
+- deixa corrigir o atraso à mão (se o painel da paragem disser outra coisa) e recalcula;
+- compara duas opções: **probabilidade de uma chegar pelo menos x minutos antes da outra**;
+- opcionalmente, mostra a decisão ótima paragem a paragem (MDP).
+
+```bash
+streamlit run dashboard/app.py
+```
+
+Três fontes, escolhidas na barra lateral:
+
+| Fonte | O que faz |
+|---|---|
+| **Ao vivo (feed dos TUB)** | usa a hora atual e lê o feed GTFS-Realtime público (no máximo de 30 em 30 s, como os TUB pediram; botão "Atualizar") |
+| **Momento gravado (recolha)** | repete um instante da recolha (`dados/gtfs_rt/brutos/`), com a mesma lógica; útil sem internet ou para a apresentação |
+| **Só simulação** | escolhe-se dia e hora; atrasos só do modelo aprendido |
+
+O modo ao vivo precisa de internet e de autocarros em circulação; se o feed falhar, a dashboard avisa e
+continua só com a simulação. A primeira execução ajusta o gerador de atrasos (~2 min) e guarda-o em
+`resultados/modelos/`; as seguintes abrem em segundos. A previsão é mais fiável nas horas recolhidas
+(6h30–10h30 e 16h30–19h30) e para paragens e destinos dentro de 4 km do centro.
 
 ## Método, em resumo
 
@@ -216,6 +264,10 @@ As figuras são lidas de `../figuras/`, por isso os notebooks têm de ter sido c
   seguinte; transições sorteadas com a cadeia de Markov; recompensa 1 se chegar até ao prazo.
   Resolvido exatamente por *backward induction* (o tempo só avança). Caminhada limitada a 10 min
   entre autocarros; a versão sem limite chega a mandar fazer tudo a pé.
+- **Aprendizagem.** Variáveis de calendário, histórico (*target encoding* aprendido só no treino e,
+  nos dias de treino, sem o próprio dia) e tempo real (atraso atual, troços anteriores, autocarros
+  recentes). Modelos do scikit-learn: regressão linear e logística, random forest, gradient boosting
+  (também por quantis, para intervalos) e Isolation Forest.
 - **Validação.** Treino de 25/11 a 8/12, teste de 9 a 13/12, igual em todos os modelos.
 
 ## Limitações
@@ -225,12 +277,14 @@ As figuras são lidas de `../figuras/`, por isso os notebooks têm de ter sido c
   cobre 60–85 % das viagens e não mostra atrasos acima de ~30 min.
 - A simulação usa um plano fixo e trata os autocarros como independentes entre si.
 - O MDP não usa o que a app mostra sobre os próximos autocarros e só foi testado com prazo às 9h00.
+- Os modelos aprendidos usam hiperparâmetros fixos e foram avaliados em 5 dias de teste.
 
 ## Trabalho futuro
 
 - **POMDP:** acrescentar ao estado do MDP a previsão da app para os próximos autocarros; uma
   recompensa que penalize os minutos a pé; testar o prazo do fim da tarde.
 - Efeito do dia comum a todos os autocarros na simulação; mais estados na cadeia de Markov.
+- Efeito do dia comum a todos os autocarros na simulação (a peça que falta à Markov e ao gerador aprendido).
 - A\* com tempos estimados (P50/P85 por troço e franja) em vez do horário.
 - Continuar a recolha nas férias escolares; pedir aos TUB dados históricos e a hora de partida.
 
@@ -246,6 +300,10 @@ As figuras são lidas de `../figuras/`, por isso os notebooks têm de ter sido c
 - [x] Simulação de Monte Carlo e validação
 - [x] Relatório final e apresentação
 - [x] Extensão MDP
+- [x] Aprendizagem automática (previsão e deteção de desvios)
+- [x] Simulação com atrasos aprendidos
+- [x] Notebook de conclusões
+- [x] Dashboard ao passageiro
 
 ## Agradecimentos
 

@@ -110,7 +110,7 @@ class MDP:
         dep = np.empty((self.k, len(sel)))
         arr = np.empty((self.k, len(sel)))
         for c, (h_dep, h_arr, trip, sb, sa) in enumerate(sel):
-            d_b, d_a = self.sim._atrasos_viagem(self.grupo, h_dep, sb, sa, self.k, self.rng)
+            d_b, d_a = self.sim._atrasos_viagem(self.grupo, h_dep, sb, sa, self.k, self.rng, trip=trip)
             dep[:, c] = h_dep + d_b
             arr[:, c] = np.maximum(h_arr + d_a, dep[:, c] + 0.5 * (h_arr - h_dep))
         # para cada t, o primeiro autocarro com partida >= t
@@ -280,7 +280,7 @@ class MDP:
                 dep = np.empty((len(sub), len(sel)))
                 arr = np.empty((len(sub), len(sel)))
                 for c, (h_dep, h_arr, trip, sb, sa) in enumerate(sel):
-                    d_b, d_a = self.sim._atrasos_viagem(self.grupo, h_dep, sb, sa, len(sub), rng)
+                    d_b, d_a = self.sim._atrasos_viagem(self.grupo, h_dep, sb, sa, len(sub), rng, trip=trip)
                     dep[:, c] = h_dep + d_b
                     arr[:, c] = np.maximum(h_arr + d_a, dep[:, c] + 0.5 * (h_arr - h_dep))
                 dv = np.where(dep >= t[sub][:, None], dep, np.inf)
